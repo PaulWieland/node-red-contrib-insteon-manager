@@ -43,7 +43,7 @@ export = function(RED: Red){
 	reconnectTime = RED.settings.serialReconnectTime ?? reconnectTime;
 
 	// Registering node type and a constructor
-	RED.nodes.registerType('insteon-modem-config', function(this: InsteonModemConfigNode, props: PLMConfigNodeProps){
+	RED.nodes.registerType('insteon-manager-modem-config', function(this: InsteonModemConfigNode, props: PLMConfigNodeProps){
 
 		/* Creating actual node */
 		RED.nodes.createNode(this, props);
@@ -95,14 +95,14 @@ export = function(RED: Red){
 	
 	/* Server to handle device configuration and link changes */
 	RED.httpAdmin.post(
-		"/insteon-device-config",
+		"/insteon-manager-device-config",
 		RED.auth.needsPermission('serial.read'),
 		(req: any, res: any) => updateDeviceConfig(RED, req, res)
 	);
 	
 	/* Server to handle scene configuration and link changes */
 	RED.httpAdmin.post(
-		"/insteon-scene-config",
+		"/insteon-manager-scene-config",
 		RED.auth.needsPermission('serial.read'),
 		(req: any, res: any) => updateSceneConfig(RED, req, res)
 	);
@@ -378,7 +378,7 @@ async function manageDevice(RED: Red, req: Request, res: Response){
 		const deviceLabel = deviceCache?.info?.description || deviceCache?.info?.name || Utilities.toAddressString(address);
 		const configNodeType = (deviceCache?.info && deviceCache.info.cat !== undefined && deviceCache.info.subcat !== undefined)
 			? getConfigNodeType(deviceCache.info.cat, deviceCache.info.subcat)
-			: 'insteon-device-config';
+			: 'insteon-manager-device-config';
 
 		res.json({
 			result: result,
@@ -751,10 +751,10 @@ function getConfigNodeType(cat: Byte, subcat: Byte){
 		case 0x01:
 			switch(Number(subcat)){
 				case 0x1C: return 'insteon-keypad-dimmer-device-config';
-				default: return 'insteon-dimmable-lighting-device-config';
+				default: return 'insteon-manager-dimmable-lighting-device-config';
 			}
 
-		case 0x02: return 'insteon-switched-lighting-device-config';
+		case 0x02: return 'insteon-manager-switched-lighting-device-config';
 
 		case 0x07:
 			switch(Number(subcat)){
@@ -777,12 +777,12 @@ function getConfigNodeType(cat: Byte, subcat: Byte){
 				case 0x14:
 				case 0x015: return 'insteon-open-close-sensor-device-config';
 
-				case 0x08: return 'insteon-leak-sensor-device-config';
+				case 0x08: return 'insteon-manager-leak-sensor-device-config';
 
 				default: return 'insteon-security-defice-config';
 			}
 
-		default: return 'insteon-device-config';
+		default: return 'insteon-manager-device-config';
 	}
 }
 

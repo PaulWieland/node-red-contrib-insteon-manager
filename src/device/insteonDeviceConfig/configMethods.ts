@@ -28,7 +28,7 @@ export function validatePLMConnection(RED: Red, configNodeId: string){
 	let PLMConfigNode = RED.nodes.getNode(configNodeId) as InsteonModemConfigNode;
 
 	/* Validate that the nodeId received is referencing a PLMConfig node */
-	if(PLMConfigNode == null || PLMConfigNode.type !== 'insteon-modem-config' )
+	if(PLMConfigNode == null || PLMConfigNode.type !== 'insteon-manager-modem-config' )
 		throw Error("Invalid config node specified.");
 
 	/* Check to see if the Config Node is connected to the PLM. If the node hasn't been deployed yet, it won't be connected

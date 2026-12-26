@@ -1,22 +1,22 @@
 <!-- Node Registration -->
 <script type="text/javascript">	
 	/** Type Registration **/
-	RED.nodes.registerType('insteon-device-config',{
+	RED.nodes.registerType('insteon-manager-device-config',{
 		category: 'config',
 		color: '#2e88c5',
 		align: 'left',
 		defaults: {
-			modem: { value: '', type: 'insteon-modem-config' },
+			modem: { value: '', type: 'insteon-manager-modem-config' },
 			name: { value: '' },
-			address: { value: '', required: true, validate: function(v){ return RED.nodes.getType("insteon-modem-config").validateDeviceAddress(v) } },
+			address: { value: '', required: true, validate: function(v){ return RED.nodes.getType("insteon-manager-modem-config").validateDeviceAddress(v) } },
 			cache: { value: '' },
 		},
 		oneditprepare: function(){
 			let node = this;
 			
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			/* parse the cache json into an object */
 			let cache = insteon.device.readCache();
@@ -38,7 +38,7 @@
 			try{
 				/* read the cache */
 				if(address !== undefined){
-					let insteon = RED.nodes.getType("insteon-modem-config");
+					let insteon = RED.nodes.getType("insteon-manager-modem-config");
 					cacheJSON = insteon.getDeviceNode(address).cache;
 				}else{
 					cacheJSON = $("#node-config-input-cache").val();
@@ -50,7 +50,7 @@
 			return cache;
 		},
 		writeCache: function(address, cache){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 			let node = insteon.getDeviceNode(address);
 			
 			/* Update the cache */
@@ -70,8 +70,8 @@
 		 * The data must be JSON serialized in order for it to be properly posted by postConfig and decoded by the server
 		 */
 		serializeConfig: function(){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 			
 			let data = {
 				plmConfigNode: $("#node-config-input-modem").val(),
@@ -84,7 +84,7 @@
 			let cache = insteon.device.readCache($('#node-config-input-address').val());
 			
 			/* Add properties for each checkbox and set value to checked state */
-			$(".insteon-device-config:checkbox").map((i,e) => {
+			$(".insteon-manager-device-config:checkbox").map((i,e) => {
 				// If the present state does not equal the initial state, put the property name in the changed array
 				$(e).data("initial") != $(e).prop("checked") ? data.changed.push($(e).prop("name")) : "";
 				
@@ -92,7 +92,7 @@
 			});
 			
 			/* Add properties for each input */
-			$(".insteon-device-config").not(":checkbox").map((i,e) => {
+			$(".insteon-manager-device-config").not(":checkbox").map((i,e) => {
 				// If the present value does not equal the initial value, put the property name in the changed array
 				$(e).data("initial") != $(e).val() ? data.changed.push($(e).prop("name")) : "";
 				
@@ -143,7 +143,7 @@
 		 * If the device is in category 0x01, then it is dimmable. All others are not
 		 */
 		isDimmable(address){
-			let cache = RED.nodes.getType("insteon-device-config").readCache(address);
+			let cache = RED.nodes.getType("insteon-manager-device-config").readCache(address);
 			if(cache !== null){
 				return parseInt(cache.info.cat,16) === 1;
 			}
@@ -155,8 +155,8 @@
 		//#region render device config UI functions
 		onDeviceEditPrepare: function(node){
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 			
 			/* Tag the cache input with the node-id */
 			$("#node-config-input-cache").attr('data-address',node.address);
@@ -176,7 +176,7 @@
 				$('.update-device-config').prop('disabled', true);
 			
 				insteon.postConfig({
-					url: 'insteon-device-config',
+					url: 'insteon-manager-device-config',
 					data: insteon.device.serializeConfig(),
 					success: data => {
 						$('.update-device-config').removeClass('disabled');
@@ -203,8 +203,8 @@
 		},
 
 		renderLinksTable: function(links){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			// Clearing links and address elements
 			$('#controllerLinks, #responderLinks').empty();
@@ -265,8 +265,8 @@
 		/* render a table row for renderLinksTable */
 		renderControllerLinkRow: function(link, deviceCell){
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			// Table row
 			let row = $('<tr/>');
@@ -305,8 +305,8 @@
 		 */
 		renderResponderLinkRow: function(link, deviceCell){
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 			
 			let isDimmable = insteon.device.isDimmable($('#node-config-input-address').val());
 
@@ -416,8 +416,8 @@
 		 */
 		renderWarningButton: function(deviceA,deviceB,control){
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			let type1 = control ? 'controller' : 'responder';
 			let type2 = control ? 'responder' : 'controller';			
@@ -427,7 +427,7 @@
 			if(insteon.getDeviceNode(deviceB) === null){
 				color = 'orange';
 				alertMessage = `${deviceB} is not configured in Node-RED.`;
-			}else if(insteon.getDeviceNode(deviceB).type === 'insteon-modem-config'){
+			}else if(insteon.getDeviceNode(deviceB).type === 'insteon-manager-modem-config'){
 				return $(""); // Don't return a button for modem records. The modem doesn't have a cache, so we can't quickly read the links from the NR editor.
 			}else{
 				let deviceBName = `${deviceB}: ${insteon.getDeviceNode(deviceB).name}`;
@@ -457,7 +457,7 @@ You should delete this record, or add a ${type2} record to ${deviceBName}`;
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-device-config">
+<script type="text/html" data-template-name="insteon-manager-device-config">
 	<div class="form-row">
 		<label for="node-config-input-modem">Insteon Modem</label>
 		<input type="text" id="node-config-input-modem" placeholder="/dev/usb123">
@@ -479,7 +479,7 @@ You should delete this record, or add a ${type2} record to ${deviceBName}`;
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-device-config">
+<script type="text/html" data-help-name="insteon-manager-device-config">
 	<h3>Info</h3>
 	<p>Represents one physical insteon device.</p>
 	<p>This device type is unknown, so a generic insteon device configuration is shown.</p>

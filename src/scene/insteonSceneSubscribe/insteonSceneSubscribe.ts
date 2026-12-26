@@ -18,7 +18,7 @@ function parseManagerSceneGroup(raw?: string): number | null {
 }
 
 export = function(RED: Red) {
-	RED.nodes.registerType('insteon-scene-subscribe', function(this: SceneSubscribeNode, props: SceneSubscribeNodeProps) {
+	RED.nodes.registerType('insteon-manager-scene-subscribe', function(this: SceneSubscribeNode, props: SceneSubscribeNodeProps) {
 		RED.nodes.createNode(this, props);
 		this.status({});
 

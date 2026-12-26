@@ -20,7 +20,7 @@ function parseManagerSceneGroup(raw?: string): number | null {
 /* Exporting Node Function */
 export = function(RED: Red){
 	/* Registering node type and a constructor */
-	RED.nodes.registerType('insteon-scene-command', function(this: SceneCommandNode, props: SceneCommandNodeProps){
+	RED.nodes.registerType('insteon-manager-scene-command', function(this: SceneCommandNode, props: SceneCommandNodeProps){
 		/* Creating actual node */
 		RED.nodes.createNode(this, props);
 

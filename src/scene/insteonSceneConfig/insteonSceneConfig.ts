@@ -14,7 +14,7 @@ interface SceneConfigNodeProps extends NodeProperties {
 export = function(RED: Red) {
 
 	// Registering node type and a constructor, callback function can't be async because of node red
-	RED.nodes.registerType('insteon-scene-config', function(this: InsteonSceneConfigNode, config: SceneConfigNodeProps) {
+	RED.nodes.registerType('insteon-manager-scene-config', function(this: InsteonSceneConfigNode, config: SceneConfigNodeProps) {
 		// Creating actual node
 		RED.nodes.createNode(this, config);
 

@@ -28,7 +28,7 @@
     },
     {
         "id": "insteon_plm_node",
-        "type": "insteon-powerlinc-modem",
+        "type": "insteon-manager-plm",
         "z": "insteon_plm_tab",
         "modem": "",
         "name": "Insteon PLM",

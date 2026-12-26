@@ -3,7 +3,7 @@
 
 	//#region Type Registration
 
-	RED.nodes.registerType('insteon-device-subscribe',{
+	RED.nodes.registerType('insteon-manager-device-subscribe',{
 		category: 'Insteon',
 		color: '#2e88c5',
 		align: 'left',
@@ -24,9 +24,9 @@
 		paletteLabel: 'Device In',
 		oneditprepare: function(){
 			const node = this;
-			const insteon = RED.nodes.getType("insteon-modem-config");
-			if (insteon) insteon.device = RED.nodes.getType("insteon-device-config");
-			const selfType = RED.nodes.getType("insteon-device-subscribe");
+			const insteon = RED.nodes.getType("insteon-manager-modem-config");
+			if (insteon) insteon.device = RED.nodes.getType("insteon-manager-device-config");
+			const selfType = RED.nodes.getType("insteon-manager-device-subscribe");
 			const $devSelect = $("#node-input-device");
 			const $openMgrBtn = $("#node-input-open-manager");
 
@@ -152,7 +152,7 @@
 			const $opt = $("#node-input-device option:selected");
 			let catRaw = $opt.attr('data-cat');
 			if (!catRaw && deviceVal) {
-				const devType = RED.nodes.getType("insteon-device-config");
+				const devType = RED.nodes.getType("insteon-manager-device-config");
 				const deviceConfig = RED.nodes.node(deviceVal);
 				if (deviceConfig && devType) {
 					const cache = devType.readCache(deviceConfig.address);
@@ -174,7 +174,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-device-subscribe">
+<script type="text/html" data-template-name="insteon-manager-device-subscribe">
 	<div class="form-row">
 		<label for="node-input-device">Insteon Device</label>
 		<!-- <input type="text" id="node-input-device"> -->
@@ -225,7 +225,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-device-subscribe">
+<script type="text/html" data-help-name="insteon-manager-device-subscribe">
 	<h3>Info</h3>
 	<p>Subscribe to event changes for an insteon device.</p>
 

@@ -1,6 +1,6 @@
 <!-- Node Registration -->
 <script type="text/javascript">
-	RED.nodes.registerType('insteon-scene-subscribe', {
+	RED.nodes.registerType('insteon-manager-scene-subscribe', {
 		category: 'Insteon',
 		color: '#2e88c5',
 		align: 'left',
@@ -91,7 +91,7 @@
 
 				const legacyNodes = [];
 				RED.nodes.eachConfig(c => {
-					if (c.type === 'insteon-scene-config') legacyNodes.push(c);
+					if (c.type === 'insteon-manager-scene-config') legacyNodes.push(c);
 				});
 				if (legacyNodes.length > 0) {
 					const $legacyGrp = $('<optgroup>', { label: 'Legacy Scene Config Nodes' });
@@ -139,7 +139,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-scene-subscribe">
+<script type="text/html" data-template-name="insteon-manager-scene-subscribe">
 	<div class="form-row">
 		<label for="node-input-scene">Insteon Scene</label>
 		<select id="node-input-scene" style="width: calc(70% - 42px);"><option value=""></option></select>
@@ -160,7 +160,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-scene-subscribe">
+<script type="text/html" data-help-name="insteon-manager-scene-subscribe">
 	<h3>Info</h3>
 	<p>Emit a message whenever an Insteon scene changes state from any physical controller switch/keypad button or programmatic PLM scene command.</p>
 	<h3>Outputs</h3>

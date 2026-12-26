@@ -37,19 +37,19 @@
 	})();
 
 	/** Type Registration **/
-	RED.nodes.registerType('insteon-modem-config',{
+	RED.nodes.registerType('insteon-manager-modem-config',{
 		category: 'config',
 		defaults: {
 			path: { value: '', required: true },
 			name: { value: '' },
-			address: { value: '', required: true, validate: function(v){ return RED.nodes.getType("insteon-modem-config").validateDeviceAddress(v) } },
+			address: { value: '', required: true, validate: function(v){ return RED.nodes.getType("insteon-manager-modem-config").validateDeviceAddress(v) } },
 		},
 		label: function(){
 			return this.path || 'Insteon Modem'
 		},
 		oneditprepare: function(){
 			let node = this;
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 
 			/* setup the status event listener to display the node status to the user */
 			insteon.subscribeConfigStatus(node.id, insteon.configStatusHandler);
@@ -85,7 +85,7 @@
 
 		/* Submit an Insteon Device address for adding or removing the link from the PLM */
 		submitAddress: function(node, action, address){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 
 			$('#add-device,#remove-device').prop('disabled', true);
 
@@ -165,7 +165,7 @@
 		 * and calculate the next available scene number
 		 */
 		renderLinksTable: function(links, modemNodeId){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 
 			// Clearing links and address elements
 			$('#links').empty();
@@ -299,7 +299,7 @@
 		
 		/* render a table row for renderLinksTable */
 		renderDeviceRow: function(link, deviceCell, sceneCell, modemNodeId){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 			const addr = insteon.toAddressString(link.device);
 
 			// Table row
@@ -348,7 +348,7 @@
 		},
 
 		querySingleDevice: function(modemNodeId, address){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 			const cells = $(`#links td.insteon-device-status[data-address="${address}"]`);
 			cells.html('<span style="color:#666;"><i class="fa fa-spinner fa-spin"></i> Querying...</span>');
 
@@ -413,7 +413,7 @@
 		},
 
 		scanAllDevices: async function(modemNodeId){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 			const uniqueAddresses = [];
 			$('#links td.insteon-device-status').each(function(){
 				const addr = $(this).attr('data-address');
@@ -532,7 +532,7 @@
 		
 		/* Lookup the device node and return it based on an insteon device address */
 		getDeviceNode: function(address){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 
 			let devices = [];
 			
@@ -544,14 +544,14 @@
 
 		formatConfigNodeLabel: function(configNode){
 			const typeLabels = {
-				'insteon-modem-config': 'Insteon Modem',
-				'insteon-device-config': 'Insteon Device',
-				'insteon-dimmable-lighting-device-config': 'Dimmable Lighting',
+				'insteon-manager-modem-config': 'Insteon Modem',
+				'insteon-manager-device-config': 'Insteon Device',
+				'insteon-manager-dimmable-lighting-device-config': 'Dimmable Lighting',
 				'insteon-dimmable-keypad-device-config': 'Keypad Dimmer',
-				'insteon-switched-lighting-device-config': 'Switched Lighting',
+				'insteon-manager-switched-lighting-device-config': 'Switched Lighting',
 				'insteon-switched-keypad-device-config': 'On/Off Keypad',
-				'insteon-security-device-config': 'Security Device',
-				'insteon-leak-sensor-device-config': 'Leak Sensor',
+				'insteon-manager-security-device-config': 'Security Device',
+				'insteon-manager-leak-sensor-device-config': 'Leak Sensor',
 				'insteon-motion-sensor-device-config': 'Motion Sensor',
 				'insteon-open-close-sensor-device-config': 'Open/Close Sensor',
 				'insteon-actuator-device-config': 'Actuator Device',
@@ -559,7 +559,7 @@
 			};
 
 			let typeText = typeLabels[configNode.type] || configNode.type;
-			if(configNode.type !== 'insteon-modem-config' && configNode.cache){
+			if(configNode.type !== 'insteon-manager-modem-config' && configNode.cache){
 				try{
 					const parsed = typeof configNode.cache === 'string' ? JSON.parse(configNode.cache) : configNode.cache;
 					if(parsed && parsed.info && (parsed.info.description || parsed.info.name)){
@@ -570,17 +570,17 @@
 
 			const nameText = (configNode.name && configNode.name.trim())
 				? configNode.name.trim()
-				: (configNode.type === 'insteon-modem-config' ? (configNode.path || 'PLM') : 'Unnamed');
+				: (configNode.type === 'insteon-manager-modem-config' ? (configNode.path || 'PLM') : 'Unnamed');
 
 			return `${nameText} (${typeText})`;
 		},
 		
 		getSceneNode: function(group){
-			let insteon = RED.nodes.getType("insteon-modem-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
 
 			let scenes = [];
 			
-			RED.nodes.eachConfig(c => c.type === 'insteon-scene-config' ? scenes.push(c) : null);
+			RED.nodes.eachConfig(c => c.type === 'insteon-manager-scene-config' ? scenes.push(c) : null);
 			return scenes.find(s =>
 				parseInt(s.group) === parseInt(group)
 			) || null;
@@ -636,8 +636,8 @@
 		 * insteonLink must be a DeviceLinkRecord object
 		 */
 		validateForeignLink: function(address, insteonLink){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 			
 			let deviceA = address;
 			let deviceB = insteon.toAddressString(insteonLink.device);
@@ -657,13 +657,13 @@
 		 */
 		buildDeviceSelectOptions: function(selectId, selectedDeviceId){
 			// Build the device select options
-			[{'type':'insteon-device-config','name':'Unknown Device'},
-			{'type':'insteon-dimmable-lighting-device-config','name':'Dimmable Lighting Device'},
+			[{'type':'insteon-manager-device-config','name':'Unknown Device'},
+			{'type':'insteon-manager-dimmable-lighting-device-config','name':'Dimmable Lighting Device'},
 			{'type':'insteon-dimmable-keypad-device-config','name':'Keypad Dimmer'},
-			{'type':'insteon-switched-lighting-device-config','name':'On/Off Device'},
+			{'type':'insteon-manager-switched-lighting-device-config','name':'On/Off Device'},
 			{'type':'insteon-switched-keypad-device-config','name':'On/Off Keypad'},
-			{'type':'insteon-security-device-config','name':'Unknown Security Device'},
-			{'type':'insteon-leak-sensor-device-config','name':'Leak Sensor'},
+			{'type':'insteon-manager-security-device-config','name':'Unknown Security Device'},
+			{'type':'insteon-manager-leak-sensor-device-config','name':'Leak Sensor'},
 			{'type':'insteon-motion-sensor-device-config','name':'Motion Sensor'},
 			{'type':'insteon-open-close-sensor-device-config','name':'Open/Close Sensor'},
 			{'type':'insteon-actuator-device-config','name':'Unknown Actuator Device'},
@@ -690,7 +690,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type='text/html' data-template-name='insteon-modem-config'>
+<script type='text/html' data-template-name='insteon-manager-modem-config'>
 	<div class='form-row'>
 		<label for='node-config-input-path'>Path</label>
 		<input type='text' id='node-config-input-path' style='width:66%;'>
@@ -716,7 +716,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type='text/html' data-help-name='insteon-modem-config'>
+<script type='text/html' data-help-name='insteon-manager-modem-config'>
 	<h3>Info</h3>
 	<p>Provides configuration options for a Insteon modem</p>
 	<p>The search button should return a list of available Insteon PowerLinc Modems to choose from, or you can type in the location if known.</p>

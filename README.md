@@ -40,17 +40,17 @@ The Manager UI provides:
 
 ### Configuration Nodes
 
-- **Insteon Modem Config** (`insteon-modem-config`): Configures the serial port connection to the Insteon PLM and initializes the Insteon Manager API/UI.
-- **Insteon Device Config** (`insteon-device-config`), **Dimmable Lighting Device Config**, and **Switched Lighting Device Config**: Device definitions for use with device command and subscribe nodes.
-- **Insteon Scene Config** (`insteon-scene-config`): Scene group configuration.
+- **Insteon Modem Config** (`insteon-manager-modem-config`): Configures the serial port connection to the Insteon PLM and initializes the Insteon Manager API/UI.
+- **Insteon Device Config** (`insteon-manager-device-config`), **Dimmable Lighting Device Config**, and **Switched Lighting Device Config**: Device definitions for use with device command and subscribe nodes.
+- **Insteon Scene Config** (`insteon-manager-scene-config`): Scene group configuration.
 
 ### Flow Nodes
 
 - **Insteon PowerLinc Modem** (`insteon-power-linc-modem`): Direct low-level interface to the PLM for sending commands and receiving packets (`msg.topic` for command, `msg.device` for target address, `msg.payload` for parameters).
-- **Insteon Device Command** (`insteon-device-command`): Sends commands (on, off, dim, fast on/off, status, etc.) to an Insteon device.
-- **Insteon Device Subscribe** (`insteon-device-subscribe`): Emits messages when state changes or button events are received from an Insteon device.
-- **Insteon Scene Command** (`insteon-scene-command`): Sends group on/off/dim commands to an Insteon scene.
-- **Insteon Scene Subscribe** (`insteon-scene-subscribe`): Emits messages when a scene is triggered physically or remotely.
+- **Insteon Device Command** (`insteon-manager-device-command`): Sends commands (on, off, dim, fast on/off, status, etc.) to an Insteon device.
+- **Insteon Device Subscribe** (`insteon-manager-device-subscribe`): Emits messages when state changes or button events are received from an Insteon device.
+- **Insteon Scene Command** (`insteon-manager-scene-command`): Sends group on/off/dim commands to an Insteon scene.
+- **Insteon Scene Subscribe** (`insteon-manager-scene-subscribe`): Emits messages when a scene is triggered physically or remotely.
 
 ## Development
 

@@ -59,7 +59,7 @@ function decodeInsteonEvent(packet: any): DecodedInsteonEvent | null {
 export = function(RED: Red){
 	/* Fired on every deploy */
 	/* Registering node type and a constructor */
-	RED.nodes.registerType('insteon-device-subscribe', function(this: DeviceSubscribeNode, props: DeviceSubscribeNodeProps){
+	RED.nodes.registerType('insteon-manager-device-subscribe', function(this: DeviceSubscribeNode, props: DeviceSubscribeNodeProps){
 		/* Creating actual node */
 		RED.nodes.createNode(this, props);
 
@@ -193,7 +193,7 @@ export = function(RED: Red){
 			return;
 		}
 
-		// Legacy insteon-device-config node mode
+		// Legacy insteon-manager-device-config node mode
 		this.status({fill: 'red', shape: 'dot', text: 'Waiting on device config'});
 
 		/* Retrieve the device config node */

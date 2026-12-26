@@ -1,24 +1,24 @@
 <!-- Node Registration -->
 <script type="text/javascript">
 	/** Type Registration **/
-	RED.nodes.registerType('insteon-dimmable-lighting-device-config',{
+	RED.nodes.registerType('insteon-manager-dimmable-lighting-device-config',{
 		category: 'config',
 		align: 'left',
 		defaults: {
-			modem: { value: '', type: 'insteon-modem-config' },
+			modem: { value: '', type: 'insteon-manager-modem-config' },
 			name: { value: '' },
-			address: { value: '', required: true, validate: function(v){ return RED.nodes.getType("insteon-modem-config").validateDeviceAddress(v) } },
+			address: { value: '', required: true, validate: function(v){ return RED.nodes.getType("insteon-manager-modem-config").validateDeviceAddress(v) } },
 			cache: { value: ''},
 		},
-		oneditsave: function(){ RED.nodes.getType("insteon-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-modem-config").configStatusHandler) },
-		oneditcancel: function(){ RED.nodes.getType("insteon-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-modem-config").configStatusHandler) },
-		oneditdelete: function(){ RED.nodes.getType("insteon-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-modem-config").configStatusHandler) },
+		oneditsave: function(){ RED.nodes.getType("insteon-manager-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-manager-modem-config").configStatusHandler) },
+		oneditcancel: function(){ RED.nodes.getType("insteon-manager-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-manager-modem-config").configStatusHandler) },
+		oneditdelete: function(){ RED.nodes.getType("insteon-manager-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-manager-modem-config").configStatusHandler) },
 		oneditprepare: function(){
 			let node = this;
 
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			/* setup the status event listener to display the node status to the user */
 			insteon.subscribeConfigStatus(node.id, insteon.configStatusHandler);
@@ -94,7 +94,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-dimmable-lighting-device-config">
+<script type="text/html" data-template-name="insteon-manager-dimmable-lighting-device-config">
 	<div class="form-row">
 		<label for="node-config-input-modem">Insteon Modem</label>
 		<input type="text" id="node-config-input-modem" placeholder="/dev/usb123">
@@ -121,7 +121,7 @@
 			<div id="node-config-input-ramp-rate-slider" class="" style="width: 90%">
 				<div class="ui-slider-handle" style="width: 4em; height: 1.6em; top: 50%; margin-top: -.8em; text-align: center; line-height: 1.6em;"></div>
 			</div>
-	  		<input type="hidden" name="rampRate" id="node-config-input-ramp-rate" class="insteon-device-config" />
+	  		<input type="hidden" name="rampRate" id="node-config-input-ramp-rate" class="insteon-manager-device-config" />
 	  	</div>
 		
 	  	<div class="form-row">
@@ -129,40 +129,40 @@
 			<div id="node-config-input-on-level-slider" class="" style="width: 90%">
 				<div class="ui-slider-handle" style="width: 4em; height: 1.6em; top: 50%; margin-top: -.8em; text-align: center; line-height: 1.6em;"></div>
 			</div>
-	  		<input type="hidden" name="onLevel" id="node-config-input-on-level" class="insteon-device-config" />
+	  		<input type="hidden" name="onLevel" id="node-config-input-on-level" class="insteon-manager-device-config" />
 	  	</div>
 		
 	  	<div class="red-ui-treeList-label">
 			<span class="red-ui-treeList-icon">
-				<input type="checkbox" name="programLock" id="node-config-input-program-lock" class="insteon-device-config red-ui-treeList-checkbox" autocomplete="disable" />
+				<input type="checkbox" name="programLock" id="node-config-input-program-lock" class="insteon-manager-device-config red-ui-treeList-checkbox" autocomplete="disable" />
 			</span>
 	  		<label style="display: inline" for="node-config-input-program-lock" class="red-ui-treeList-label-text">Program Lock</label>
 		</div>
 	
 	  	<div class="red-ui-treeList-label">
 			<span class="red-ui-treeList-icon">
-				<input type="checkbox" name="LEDonTX" id="node-config-input-led-on-tx" class="insteon-device-config red-ui-treeList-checkbox" autocomplete="disable" />
+				<input type="checkbox" name="LEDonTX" id="node-config-input-led-on-tx" class="insteon-manager-device-config red-ui-treeList-checkbox" autocomplete="disable" />
 			</span>
 	  		<label style="display: inline" for="node-config-input-led-on-tx" class="red-ui-treeList-label-text">Flash LED on Message Transmit</label>
 		</div>
 
 	  	<div class="red-ui-treeList-label">
 			<span class="red-ui-treeList-icon">
-				<input type="checkbox" name="loadSense" id="node-config-input-load-sense" class="insteon-device-config red-ui-treeList-checkbox" autocomplete="disable" />
+				<input type="checkbox" name="loadSense" id="node-config-input-load-sense" class="insteon-manager-device-config red-ui-treeList-checkbox" autocomplete="disable" />
 			</span>
 	  		<label style="display: inline" for="node-config-input-load-sense" class="red-ui-treeList-label-text">Load Sense</label>
 		</div>
 
 	  	<div class="red-ui-treeList-label">
 			<span class="red-ui-treeList-icon">
-				<input type="checkbox" name="LEDDisabled" id="node-config-input-led-disabled" class="insteon-device-config red-ui-treeList-checkbox" autocomplete="disable" />
+				<input type="checkbox" name="LEDDisabled" id="node-config-input-led-disabled" class="insteon-manager-device-config red-ui-treeList-checkbox" autocomplete="disable" />
 			</span>
 	  		<label style="display: inline" for="node-config-input-led-disabled" class="red-ui-treeList-label-text">LED Disabled</label>
 		</div>
 		
 	  	<div class="red-ui-treeList-label">
 			<span class="red-ui-treeList-icon">
-				<input type="checkbox" name="resumeDim" id="node-config-input-resume-dim" class="insteon-device-config red-ui-treeList-checkbox" autocomplete="disable" />
+				<input type="checkbox" name="resumeDim" id="node-config-input-resume-dim" class="insteon-manager-device-config red-ui-treeList-checkbox" autocomplete="disable" />
 			</span>
 	  		<label style="display: inline" for="node-config-input-resume-dim" class="red-ui-treeList-label-text">Resume Dim</label>
 		</div>
@@ -219,7 +219,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-dimmable-lighting-device-config">	
+<script type="text/html" data-help-name="insteon-manager-dimmable-lighting-device-config">	
 	<h3>Info</h3>
 	<p>Represents one physical dimmable Insteon lighting device.</p>
 	

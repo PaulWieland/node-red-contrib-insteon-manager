@@ -836,22 +836,22 @@ function collectLinkedFlowNodes(RED: Red): {
 		} else if (typeof n.type === 'string' && /^insteon.*device.*config$/.test(n.type)) {
 			const addr = typeof n.address === 'string' ? n.address.trim().toUpperCase() : '';
 			if (Utilities.validateAddress(addr)) legacyDeviceAddr.set(n.id, addr);
-		} else if (n.type === 'insteon-scene-config') {
+		} else if (n.type === 'insteon-manager-scene-config') {
 			const g = Number(n.group ?? n.scene);
 			if (Number.isInteger(g) && g >= 2 && g <= 254) legacySceneGroup.set(n.id, g);
 		}
 	}
 
 	for (const n of allNodes) {
-		if (n.type === 'insteon-device-command' || n.type === 'insteon-device-subscribe') {
+		if (n.type === 'insteon-manager-device-command' || n.type === 'insteon-manager-device-subscribe') {
 			const rawDev = typeof n.device === 'string' ? n.device.trim() : '';
 			const addr = Utilities.validateAddress(rawDev.toUpperCase())
 				? rawDev.toUpperCase()
 				: (legacyDeviceAddr.get(rawDev) || '');
 			if (!addr) continue;
-			const kind = n.type === 'insteon-device-subscribe' ? 'Device In' : 'Device Out';
+			const kind = n.type === 'insteon-manager-device-subscribe' ? 'Device In' : 'Device Out';
 			const fallbackName = n.deviceName
-				? `${n.deviceName} ${n.type === 'insteon-device-subscribe' ? 'In' : 'Out'}`
+				? `${n.deviceName} ${n.type === 'insteon-manager-device-subscribe' ? 'In' : 'Out'}`
 				: kind;
 			if (!devices[addr]) devices[addr] = [];
 			devices[addr].push({
@@ -863,7 +863,7 @@ function collectLinkedFlowNodes(RED: Red): {
 				flowName: tabNames.get(n.z) || '',
 				disabled: !!n.d
 			});
-		} else if (n.type === 'insteon-scene-command' || n.type === 'insteon-scene-subscribe') {
+		} else if (n.type === 'insteon-manager-scene-command' || n.type === 'insteon-manager-scene-subscribe') {
 			const rawSc = typeof n.scene === 'string' ? n.scene.trim() : String(n.scene || '').trim();
 			let group: number | undefined;
 			const m = rawSc.match(/^group:(\d+)$/i);
@@ -872,9 +872,9 @@ function collectLinkedFlowNodes(RED: Red): {
 			else if (/^\d+$/.test(rawSc)) group = parseInt(rawSc, 10);
 			if (!group || group < 2 || group > 254) continue;
 			const key = String(group);
-			const kind = n.type === 'insteon-scene-subscribe' ? 'Scene In' : 'Scene Out';
+			const kind = n.type === 'insteon-manager-scene-subscribe' ? 'Scene In' : 'Scene Out';
 			const fallbackName = n.sceneName
-				? `${n.sceneName} ${n.type === 'insteon-scene-subscribe' ? 'In' : 'Out'}`
+				? `${n.sceneName} ${n.type === 'insteon-manager-scene-subscribe' ? 'In' : 'Out'}`
 				: kind;
 			if (!scenes[key]) scenes[key] = [];
 			scenes[key].push({

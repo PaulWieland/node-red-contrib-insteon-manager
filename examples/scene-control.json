@@ -48,7 +48,7 @@
     },
     {
         "id": "insteon_scene_cmd",
-        "type": "insteon-scene-command",
+        "type": "insteon-manager-scene-command",
         "z": "insteon_scene_tab",
         "scene": "",
         "sceneName": "",
@@ -59,7 +59,7 @@
     },
     {
         "id": "insteon_scene_sub",
-        "type": "insteon-scene-subscribe",
+        "type": "insteon-manager-scene-subscribe",
         "z": "insteon_scene_tab",
         "scene": "",
         "sceneName": "",

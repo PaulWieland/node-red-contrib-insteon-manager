@@ -3,7 +3,7 @@
 
 	//#region Type Registration
 
-	RED.nodes.registerType('insteon-device-command',{
+	RED.nodes.registerType('insteon-manager-device-command',{
 		category: 'Insteon',
 		color: '#2e88c5',
 		align: 'right',
@@ -24,9 +24,9 @@
 		paletteLabel: 'Device Out',
 		oneditprepare: function(){
 			const node = this;
-			const insteon = RED.nodes.getType("insteon-modem-config");
-			if (insteon) insteon.device = RED.nodes.getType("insteon-device-config");
-			const selfType = RED.nodes.getType("insteon-device-command");
+			const insteon = RED.nodes.getType("insteon-manager-modem-config");
+			if (insteon) insteon.device = RED.nodes.getType("insteon-manager-device-config");
+			const selfType = RED.nodes.getType("insteon-manager-device-command");
 			const $devSelect = $("#node-input-device");
 			const $openMgrBtn = $("#node-input-open-manager");
 
@@ -143,8 +143,8 @@
 			let isDim = $opt.attr('data-dimmable') === '1';
 
 			if ($opt.attr('data-dimmable') === undefined && deviceVal) {
-				const insteon = RED.nodes.getType("insteon-modem-config");
-				const devType = RED.nodes.getType("insteon-device-config");
+				const insteon = RED.nodes.getType("insteon-manager-modem-config");
+				const devType = RED.nodes.getType("insteon-manager-device-config");
 				const deviceConfig = RED.nodes.node(deviceVal);
 				if (deviceConfig && insteon && devType) {
 					const cache = devType.readCache(deviceConfig.address);
@@ -171,7 +171,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-device-command">
+<script type="text/html" data-template-name="insteon-manager-device-command">
 	<div class="form-row">
 		<label for="node-input-device">Insteon Device</label>
 		<select id="node-input-device" style="width: calc(70% - 42px);"><option value=""></option></select>
@@ -210,7 +210,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-device-command">
+<script type="text/html" data-help-name="insteon-manager-device-command">
 	<h3>Info</h3>
 	<p>Send commands to an Insteon device.</p>
 	

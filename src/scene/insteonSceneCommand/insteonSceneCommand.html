@@ -3,7 +3,7 @@
 
 	//#region Type Registration
 
-	RED.nodes.registerType('insteon-scene-command',{
+	RED.nodes.registerType('insteon-manager-scene-command',{
 		category: 'Insteon',
 		color: '#2e88c5',
 		align: 'right',
@@ -92,7 +92,7 @@
 
 				const legacyNodes = [];
 				RED.nodes.eachConfig(c => {
-					if (c.type === 'insteon-scene-config') legacyNodes.push(c);
+					if (c.type === 'insteon-manager-scene-config') legacyNodes.push(c);
 				});
 				if (legacyNodes.length > 0) {
 					const $legacyGrp = $('<optgroup>', { label: 'Legacy Scene Config Nodes' });
@@ -143,7 +143,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-scene-command">
+<script type="text/html" data-template-name="insteon-manager-scene-command">
 	<div class="form-row">
 		<label for="node-input-scene">Insteon Scene</label>
 		<select id="node-input-scene" style="width: calc(70% - 42px);"><option value=""></option></select>
@@ -156,7 +156,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-scene-command">
+<script type="text/html" data-help-name="insteon-manager-scene-command">
 	<h3>Info</h3>
 	<p>Send on/off or discrete brightness commands to an Insteon scene.</p>
 	<h3>Inputs</h3>

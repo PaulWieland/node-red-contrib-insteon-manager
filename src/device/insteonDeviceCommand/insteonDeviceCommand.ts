@@ -13,7 +13,7 @@ interface DeviceCommandNodeProps extends NodeProperties {
 /* Exporting Node Function */
 export = function(RED: Red){
 	/* Registering node type and a constructor */
-	RED.nodes.registerType('insteon-device-command', function(this: DeviceCommandNode, props: DeviceCommandNodeProps){
+	RED.nodes.registerType('insteon-manager-device-command', function(this: DeviceCommandNode, props: DeviceCommandNodeProps){
 		/* Creating actual node */
 		RED.nodes.createNode(this, props);
 
@@ -48,7 +48,7 @@ export = function(RED: Red){
 			const unsub = onActiveModemChange(updateStatus);
 			this.on('close', () => unsub());
 		} else {
-			// Legacy insteon-device-config node mode
+			// Legacy insteon-manager-device-config node mode
 			this.status({fill: 'red', shape: 'dot', text: 'Waiting on device config'});
 			this.deviceConfigNode = RED.nodes.getNode(props.device) as InsteonDeviceConfigNode;
 

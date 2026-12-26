@@ -61,7 +61,7 @@
     },
     {
         "id": "insteon_device_cmd",
-        "type": "insteon-device-command",
+        "type": "insteon-manager-device-command",
         "z": "insteon_example_tab",
         "device": "",
         "deviceName": "",
@@ -74,7 +74,7 @@
     },
     {
         "id": "insteon_device_sub",
-        "type": "insteon-device-subscribe",
+        "type": "insteon-manager-device-subscribe",
         "z": "insteon_example_tab",
         "device": "",
         "deviceName": "",

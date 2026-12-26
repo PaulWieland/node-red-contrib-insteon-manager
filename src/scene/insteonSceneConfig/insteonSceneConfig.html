@@ -2,12 +2,12 @@
 <script type="text/javascript">
 
 	/** Type Registration **/
-	RED.nodes.registerType('insteon-scene-config',{
+	RED.nodes.registerType('insteon-manager-scene-config',{
 		category: 'config',
 		color: '#2e88c5',
 		align: 'left',
 		defaults: {
-			modem: { value: '', type: 'insteon-modem-config' },
+			modem: { value: '', type: 'insteon-manager-modem-config' },
 			group: { value: '' },
 			name: { value: '' },
 			allowDiscreteBrightness: { value: true },
@@ -16,13 +16,13 @@
 		outputs: 0,
 		icon: 'light.png',
 		label: function(){ return this.name || 'Insteon Scene' },
-		oneditsave: function(){ RED.nodes.getType("insteon-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-modem-config").configStatusHandler) },
-		oneditcancel: function(){ RED.nodes.getType("insteon-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-modem-config").configStatusHandler) },
-		oneditdelete: function(){ RED.nodes.getType("insteon-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-modem-config").configStatusHandler) },
+		oneditsave: function(){ RED.nodes.getType("insteon-manager-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-manager-modem-config").configStatusHandler) },
+		oneditcancel: function(){ RED.nodes.getType("insteon-manager-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-manager-modem-config").configStatusHandler) },
+		oneditdelete: function(){ RED.nodes.getType("insteon-manager-modem-config").unsubscribeConfigStatus(this.id, RED.nodes.getType("insteon-manager-modem-config").configStatusHandler) },
 		oneditprepare: function(){
 			let node = this;
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.scene = RED.nodes.getType("insteon-scene-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.scene = RED.nodes.getType("insteon-manager-scene-config");
 			
 			/* setup the status event listener to display the node status to the user */
 			insteon.subscribeConfigStatus(node.id, insteon.configStatusHandler);
@@ -54,7 +54,7 @@
 				$('.update-scene-config').prop('disabled', true);
 			
 				insteon.postConfig({
-					url: 'insteon-scene-config',
+					url: 'insteon-manager-scene-config',
 					data: insteon.scene.serializeConfig(node.id),
 					success: data => {
 						$('.update-scene-config').removeClass('disabled');
@@ -87,9 +87,9 @@
 		addDeviceClickHandler: function(isController){
 			let type = isController ? 'controller' : 'responder';
 			
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-			insteon.scene = RED.nodes.getType("insteon-scene-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
+			insteon.scene = RED.nodes.getType("insteon-manager-scene-config");
 			
 			let deviceId = $(`#new-${type}-device`).val();
 			if($(`#${type}Links tr[data-config-node-id='${deviceId}']`).length){
@@ -131,8 +131,8 @@
 
 		/* Parse all device config nodes and their cache into an array of objects */
 		getDeviceList: function(){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 			
 			/* get all devices */
 			let deviceConfigNodes = [];
@@ -165,9 +165,9 @@
 		getGroupMembers: function(plmAddress, group){
 			retval = [];
 
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-			insteon.scene = RED.nodes.getType("insteon-scene-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
+			insteon.scene = RED.nodes.getType("insteon-manager-scene-config");
 			
 			/* Get all devices */
 			let devices = insteon.scene.getDeviceList();
@@ -264,8 +264,8 @@
 
 		// region rendering functions
 		renderLinksTable: function(groupMembers){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			// Clearing links and address elements
 			// $('#controllerLinks, #responderLinks').empty();
@@ -315,8 +315,8 @@
 		/* render a table row for renderLinksTable */
 		renderControllerLinkRow: function(controller, deviceCell){
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			// Table row
 			let row = $('<tr/>', {'data-config-node-id': controller.device.id, 'data-device-address': controller.device.address, 'data-link-address': JSON.stringify(controller.link.address)});
@@ -340,8 +340,8 @@
 		 */
 		renderResponderLinkRow: function(responder, deviceCell){
 			/* import the JS functions from the modem & top level device config node */
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
 
 			let isDimmable = insteon.device.isDimmable(deviceCell.data('address'));
 
@@ -450,9 +450,9 @@
 		 * The data must be JSON serialized in order for it to be properly posted by postConfig and decoded by the server
 		 */
 		serializeConfig: function(sceneConfigNodeId){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-			insteon.scene = RED.nodes.getType("insteon-scene-config");
+			let insteon = RED.nodes.getType("insteon-manager-modem-config");
+			insteon.device = RED.nodes.getType("insteon-manager-device-config");
+			insteon.scene = RED.nodes.getType("insteon-manager-scene-config");
 			
 			let group = parseInt($("#node-config-input-group").val());
 			let plmConfigNode = $("#node-config-input-modem").val();
@@ -706,7 +706,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/html" data-template-name="insteon-scene-config">
+<script type="text/html" data-template-name="insteon-manager-scene-config">
 	
 	<div class='form-row'>
 		<label for='node-config-input-modem'>Insteon Modem</label>
@@ -782,7 +782,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/html" data-help-name="insteon-scene-config">
+<script type="text/html" data-help-name="insteon-manager-scene-config">
 	<h3>Info</h3>
 	<p>Represents one insteon scene.</p>
 </script>
