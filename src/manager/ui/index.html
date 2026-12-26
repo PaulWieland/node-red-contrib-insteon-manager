@@ -345,10 +345,16 @@
   .scene-card { background: var(--panel); border: 1px solid var(--border); border-top: 3px solid var(--nr-blue); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 
   /* Device Inspector Tabs */
+  .drawer-tabbar {
+    display: flex; align-items: stretch; justify-content: space-between;
+    background: #e8e8e8; border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
   .drawer-tabs {
-    display: flex; align-items: stretch; gap: 2px; padding: 6px 8px 0 8px;
-    background: #e8e8e8; border-bottom: 1px solid var(--border);
-    overflow-x: auto; flex-shrink: 0;
+    display: flex; align-items: stretch; gap: 2px; padding: 6px 4px 0 8px;
+    overflow-x: auto; flex: 1; min-width: 0;
+  }
+  .drawer-tabbar-close {
+    display: flex; align-items: center; padding: 4px 8px 4px 4px; flex-shrink: 0;
   }
   .drawer-tab {
     display: inline-flex; align-items: center; gap: 6px;
@@ -526,7 +532,10 @@
             <button id="btn-zoom-reset" type="button" class="map-zoom-val" title="Reset zoom">100%</button>
             <button id="btn-zoom-in" type="button" title="Zoom in">+</button>
           </div>
-          <button id="btn-map-labels" type="button" class="btn btn-sm" title="Toggle pin labels">Labels</button>
+          <label class="btn btn-sm" style="cursor:pointer; user-select:none;" title="Show or hide pin labels on the map">
+            <input id="btn-map-labels" type="checkbox" style="margin:0;">
+            <span id="map-labels-text">Labels: On</span>
+          </label>
           <span class="map-edit-only">
             <input type="file" id="area-file-input" accept="image/*" style="display:none;">
             <button id="btn-upload-map" type="button" class="btn btn-sm">Upload Plan</button>
@@ -680,13 +689,17 @@
 
   <!-- SLIDE-OVER DEVICE INSPECTOR -->
   <aside id="drawer">
-    <div id="drawer-tabs" class="drawer-tabs"></div>
+    <div class="drawer-tabbar">
+      <div id="drawer-tabs" class="drawer-tabs"></div>
+      <div class="drawer-tabbar-close">
+        <button id="btn-close-drawer" class="btn btn-sm" style="padding:2px 7px;" title="Close all tabs">✕</button>
+      </div>
+    </div>
     <div class="drawer-header">
       <div style="min-width:0;">
         <div id="drawer-title" style="font-weight:600; font-size:15px; overflow:hidden; text-overflow:ellipsis;">Device</div>
         <div id="drawer-addr" style="font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis;"></div>
       </div>
-      <button id="btn-close-drawer" class="btn btn-sm" style="flex-shrink:0;" title="Close all tabs">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
@@ -1609,9 +1622,10 @@
     editBtn.textContent = editMode ? 'Done Editing' : 'Edit Layout';
     editBtn.classList.toggle('btn-primary', editMode);
 
-    const labelsBtn = document.getElementById('btn-map-labels');
-    labelsBtn.textContent = compact ? 'Pins Only' : 'Labels On';
-    labelsBtn.title = compact ? 'Showing compact pin dots — click to show all labels' : 'Showing pin labels — click for compact pin dots';
+    const labelsCb = document.getElementById('btn-map-labels');
+    const labelsText = document.getElementById('map-labels-text');
+    if (labelsCb) labelsCb.checked = !compact;
+    if (labelsText) labelsText.textContent = compact ? 'Labels: Off' : 'Labels: On';
 
     document.getElementById('btn-zoom-reset').textContent = `${zoom}%`;
     document.getElementById('btn-zoom-out').disabled = zoom <= 100;
@@ -3319,15 +3333,6 @@
           <span>Control &nbsp;${stateBadge}${sensorBadge}</span>
           <button id="d-refresh-state" class="btn btn-sm" style="text-transform:none; letter-spacing:0; font-weight:500;">↻ Refresh</button>
         </div>
-        ${ctrlScene ? `
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px; font-size:11.5px;">
-            <div style="display:inline-flex; gap:4px;">
-              <button id="d-mode-scene" class="btn btn-sm ${ctrlMode === 'scene' ? 'btn-primary' : ''}" style="padding:2px 8px; font-size:11px;" title="Control via ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)} (Group ${ctrlScene.group}) — mimics physical paddle press">Scene: ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)}</button>
-              <button id="d-mode-local" class="btn btn-sm ${ctrlMode === 'local' ? 'btn-primary' : ''}" style="padding:2px 8px; font-size:11px;" title="Control only this switch's local load">Local</button>
-            </div>
-            <a href="#" data-open-scene="${ctrlScene.group}" style="font-size:11px; color:var(--nr-blue); text-decoration:none;">Open Scene</a>
-          </div>
-        ` : ''}
         ${isDualOutlet ? `
           <div style="display:flex; flex-direction:column; gap:6px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -3346,11 +3351,21 @@
             </div>
           </div>
         ` : `
-        <div class="control-row">
-          <button id="d-on" class="btn ${isOn ? 'btn-primary' : ''} btn-sm">On</button>
-          <button id="d-off" class="btn ${hasLevel && !isOn ? 'btn-primary' : ''} btn-sm">Off</button>
-          <button id="d-fast-on" class="btn btn-sm">Fast On</button>
-          <button id="d-fast-off" class="btn btn-sm">Fast Off</button>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <div class="control-row">
+            <button id="d-on" class="btn ${isOn ? 'btn-primary' : ''} btn-sm" ${dev.forceOnOff ? 'title="Sends Fast On (On/Off Only mode)"' : ''}>On</button>
+            <button id="d-off" class="btn ${hasLevel && !isOn ? 'btn-primary' : ''} btn-sm" ${dev.forceOnOff ? 'title="Sends Fast Off (On/Off Only mode)"' : ''}>Off</button>
+            ${!dev.forceOnOff ? '<button id="d-fast-on" class="btn btn-sm">Fast On</button><button id="d-fast-off" class="btn btn-sm">Fast Off</button>' : ''}
+          </div>
+          ${ctrlScene ? `
+            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:3px; flex-shrink:0;">
+              <a href="#" data-open-scene="${ctrlScene.group}" style="font-size:11px; color:var(--nr-blue); text-decoration:none;" title="Controls ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)} (Group ${ctrlScene.group})">Open Scene</a>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--muted); cursor:pointer; user-select:none;" title="Control only this switch's local load instead of ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)}">
+                <input id="d-mode-local" type="checkbox" ${ctrlMode === 'local' ? 'checked' : ''} style="margin:0;">
+                <span>Local</span>
+              </label>
+            </div>
+          ` : ''}
         </div>
         ${isDimmer ? `
           <div style="display:flex; align-items:center; gap:6px; margin-top:10px;">
@@ -3389,6 +3404,12 @@
             <input id="d-is-remote" type="checkbox" ${dev.role === 'remote' ? 'checked' : ''}>
             <span>No wired load (virtual 3-way remote)</span>
           </label>
+          ${(caps.controls?.rawDimmable || dev.cat === '0x01') ? `
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;" title="Masks all dimming controls and always sends Fast On / Fast Off (for non-dimmable LED drivers)">
+            <input id="d-force-onoff" type="checkbox" ${dev.forceOnOff ? 'checked' : ''}>
+            <span>Treat as On/Off only (always Fast On / Fast Off)</span>
+          </label>
+          ` : ''}
           ${peers.length > 0 ? `
             <div style="font-size:12px; color:var(--muted);">
               Linked peers: ${peers.map(p => `<a href="#" data-jump-peer="${esc(p)}">${esc(state.devices[p]?.name || p)}</a>`).join(', ')}
@@ -3443,12 +3464,6 @@
               ? `<button id="d-dedupe-links" class="btn btn-sm" style="text-transform:none; letter-spacing:0; font-weight:500;" title="Remove ${dupCount} duplicate link record(s) from this device's EEPROM">Clean Duplicates (${dupCount})</button>`
               : '';
           })()}
-          ${cachedLinks.some(l => {
-            const p = (l.deviceAddress || '').toUpperCase();
-            return p !== plmAddrUpper && !(!!state.devices[p] && plmLinkedAddrs.has(p));
-          })
-            ? `<button id="d-clear-all-links" class="btn btn-sm btn-danger" style="text-transform:none; letter-spacing:0; font-weight:500;" title="Delete links to unmanaged devices and external hubs (keeps this PLM and managed devices)">Clear Unmanaged Links</button>`
-            : ''}
           </div>
         </div>
         ${cachedLinks.length === 0
@@ -3577,7 +3592,15 @@
 
       <div style="padding-top:8px; border-top:1px solid var(--border-light);">
         <div class="section-title">Maintenance</div>
-        <button id="d-open-maint" class="btn btn-sm" title="Restore EEPROM, replace a failed switch, or swap two devices">Restore / Replace / Swap Device…</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="d-open-maint" class="btn btn-sm" title="Restore EEPROM, replace a failed switch, or swap two devices">Restore / Replace / Swap Device…</button>
+          ${cachedLinks.some(l => {
+            const p = (l.deviceAddress || '').toUpperCase();
+            return p !== plmAddrUpper && !(!!state.devices[p] && plmLinkedAddrs.has(p));
+          })
+            ? `<button id="d-clear-all-links" class="btn btn-sm btn-danger" title="Delete links to unmanaged devices and external hubs (keeps this PLM and managed devices)">Clear Unmanaged Links</button>`
+            : ''}
+        </div>
       </div>
     `;
 
@@ -3608,10 +3631,11 @@
     if (hasOnOff) {
       const ctrlScene = !caps.controls?.dualOutlet ? getPrimaryControlledScene(dev.address) : null;
       const useSceneMode = !!(ctrlScene && (deviceControlMode.get(dev.address) || 'scene') === 'scene');
-      const modeSceneBtn = document.getElementById('d-mode-scene');
-      const modeLocalBtn = document.getElementById('d-mode-local');
-      if (modeSceneBtn) modeSceneBtn.onclick = () => { deviceControlMode.set(dev.address, 'scene'); renderDrawer(true); };
-      if (modeLocalBtn) modeLocalBtn.onclick = () => { deviceControlMode.set(dev.address, 'local'); renderDrawer(true); };
+      const modeLocalCb = document.getElementById('d-mode-local');
+      if (modeLocalCb) modeLocalCb.onchange = () => {
+        deviceControlMode.set(dev.address, modeLocalCb.checked ? 'local' : 'scene');
+        renderDrawer(true);
+      };
 
       document.getElementById('d-refresh-state').onclick = (e) => queryDeviceStatus(dev.address, e.currentTarget);
       if (caps.controls?.dualOutlet) {
@@ -3621,15 +3645,19 @@
         document.getElementById('d-out-bot-off').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-bottom-off', undefined, e.currentTarget);
       } else if (useSceneMode) {
         const scName = ctrlScene.scene.name || `Scene ${ctrlScene.group}`;
-        document.getElementById('d-on').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'on' }, e.currentTarget);
-        document.getElementById('d-off').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'off' }, e.currentTarget);
-        document.getElementById('d-fast-on').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'on', fast: true }, e.currentTarget);
-        document.getElementById('d-fast-off').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'off', fast: true }, e.currentTarget);
+        document.getElementById('d-on').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'on', ...(dev.forceOnOff ? { fast: true } : {}) }, e.currentTarget);
+        document.getElementById('d-off').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'off', ...(dev.forceOnOff ? { fast: true } : {}) }, e.currentTarget);
+        const fOn = document.getElementById('d-fast-on');
+        const fOff = document.getElementById('d-fast-off');
+        if (fOn) fOn.onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'on', fast: true }, e.currentTarget);
+        if (fOff) fOff.onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'off', fast: true }, e.currentTarget);
       } else {
         document.getElementById('d-on').onclick = (e) => sendDeviceCommand(dev.address, 'on', undefined, e.currentTarget);
         document.getElementById('d-off').onclick = (e) => sendDeviceCommand(dev.address, 'off', undefined, e.currentTarget);
-        document.getElementById('d-fast-on').onclick = (e) => sendDeviceCommand(dev.address, 'fast-on', undefined, e.currentTarget);
-        document.getElementById('d-fast-off').onclick = (e) => sendDeviceCommand(dev.address, 'fast-off', undefined, e.currentTarget);
+        const fOn = document.getElementById('d-fast-on');
+        const fOff = document.getElementById('d-fast-off');
+        if (fOn) fOn.onclick = (e) => sendDeviceCommand(dev.address, 'fast-on', undefined, e.currentTarget);
+        if (fOff) fOff.onclick = (e) => sendDeviceCommand(dev.address, 'fast-off', undefined, e.currentTarget);
       }
     }
     if (isDimmer && !caps.controls?.dualOutlet) {
@@ -3987,7 +4015,7 @@
     });
 
     // Track unsaved edits inside the drawer so background SSE updates never wipe user input
-    drawerBodyEl.querySelectorAll('#d-name, #d-area, #d-room, #d-notes, #d-is-remote, [data-eeprom-bool], #e-rampRate, #e-onLevel').forEach(el => {
+    drawerBodyEl.querySelectorAll('#d-name, #d-area, #d-room, #d-notes, #d-is-remote, #d-force-onoff, [data-eeprom-bool], #e-rampRate, #e-onLevel').forEach(el => {
       el.addEventListener('input', () => { drawerDirty = true; });
       el.addEventListener('change', () => { drawerDirty = true; });
     });
@@ -3995,6 +4023,7 @@
     document.getElementById('d-save-meta').onclick = async (e) => {
       await withBusy(e.currentTarget, 'Saving...', `Saving details for ${dev.address}...`, async () => {
         const isRemoteEl = document.getElementById('d-is-remote');
+        const forceOnOffEl = document.getElementById('d-force-onoff');
         const roleVal = isRemoteEl ? (isRemoteEl.checked ? 'remote' : 'load') : (dev.role || 'load');
         const areaNameVal = document.getElementById('d-area').value.trim();
         await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}`, {
@@ -4004,6 +4033,7 @@
             areaName: areaNameVal,
             room: document.getElementById('d-room').value.trim(),
             role: roleVal,
+            ...(forceOnOffEl ? { forceOnOff: forceOnOffEl.checked } : {}),
             masterAddress: null,
             notes: document.getElementById('d-notes').value
           })
@@ -4180,9 +4210,8 @@
     syncUrl({ mapEdit: !route.mapEdit });
   };
   document.getElementById('btn-empty-edit').onclick = () => syncUrl({ mapEdit: true });
-  document.getElementById('btn-map-labels').onclick = () => {
-    const next = isMapCompact() ? 'show' : 'hide';
-    syncUrl({ mapLabels: next }, true);
+  document.getElementById('btn-map-labels').onchange = (e) => {
+    syncUrl({ mapLabels: e.target.checked ? 'show' : 'hide' }, true);
   };
   document.getElementById('btn-zoom-in').onclick = () => {
     const idx = MAP_ZOOM_STEPS.indexOf(route.mapZoom);

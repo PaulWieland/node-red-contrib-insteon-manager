@@ -36,6 +36,7 @@ export interface ManagedDevice {
 	links?: any[];
 	notes?: string;
 	keypadMode?: 6 | 8;
+	forceOnOff?: boolean;
 	outletState?: { top: boolean; bottom: boolean };
 	sensorState?: boolean | null;
 	lastHeartbeat?: string | null;

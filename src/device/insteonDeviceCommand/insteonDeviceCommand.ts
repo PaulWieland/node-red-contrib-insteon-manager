@@ -92,20 +92,24 @@ async function onInput(RED: Red, msg: any, node: DeviceCommandNode){
 		}
 		const addrBytes = Utilities.toAddressArray(node.deviceAddress) as Byte[];
 		const store = getManagerStore(RED);
-		const levelPct = Math.round((level / 255) * 100);
+		const forceOnOff = !!store.getState().devices[node.deviceAddress]?.forceOnOff;
+		const levelPct = forceOnOff ? (level > 0 ? 100 : 0) : Math.round((level / 255) * 100);
 		try {
 			await runPlmJob(`Flow command '${command}' to ${node.deviceAddress}...`, async () => {
+				if (forceOnOff && ['dim-step-up', 'dim-step-down', 'dim-continuous-up', 'dim-continuous-down', 'dim-continuous-stop'].includes(command)) {
+					throw new Error('Dimming is disabled for this device (On/Off Only mode)');
+				}
 				switch (command) {
 					case 'on':
-						await plm.sendStandardCommand(addrBytes, 0x11, level);
+						await plm.sendStandardCommand(addrBytes, forceOnOff ? 0x12 : 0x11, forceOnOff ? 0xFF : level);
 						store.upsertDevice(node.deviceAddress!, { online: true, level: levelPct, stateUpdatedAt: new Date().toISOString(), lastSeen: new Date().toISOString() });
 						break;
 					case 'off':
-						await plm.sendStandardCommand(addrBytes, 0x13, 0x00);
+						await plm.sendStandardCommand(addrBytes, forceOnOff ? 0x14 : 0x13, 0x00);
 						store.upsertDevice(node.deviceAddress!, { online: true, level: 0, stateUpdatedAt: new Date().toISOString(), lastSeen: new Date().toISOString() });
 						break;
 					case 'on-fast':
-						await plm.sendStandardCommand(addrBytes, 0x12, level);
+						await plm.sendStandardCommand(addrBytes, 0x12, forceOnOff ? 0xFF : level);
 						store.upsertDevice(node.deviceAddress!, { online: true, level: levelPct, stateUpdatedAt: new Date().toISOString(), lastSeen: new Date().toISOString() });
 						break;
 					case 'off-fast':
@@ -113,7 +117,7 @@ async function onInput(RED: Red, msg: any, node: DeviceCommandNode){
 						store.upsertDevice(node.deviceAddress!, { online: true, level: 0, stateUpdatedAt: new Date().toISOString(), lastSeen: new Date().toISOString() });
 						break;
 					case 'instant':
-						await plm.sendStandardCommand(addrBytes, 0x21, level);
+						await plm.sendStandardCommand(addrBytes, forceOnOff ? (level > 0 ? 0x12 : 0x14) : 0x21, forceOnOff ? (level > 0 ? 0xFF : 0x00) : level);
 						store.upsertDevice(node.deviceAddress!, { online: true, level: levelPct, stateUpdatedAt: new Date().toISOString(), lastSeen: new Date().toISOString() });
 						break;
 					case 'beep':                await plm.sendStandardCommand(addrBytes, 0x30, 0x00); break;

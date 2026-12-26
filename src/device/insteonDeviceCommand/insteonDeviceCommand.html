@@ -71,7 +71,7 @@
 					const $grp = $('<optgroup>', { label: 'Insteon Manager Devices' });
 					list.forEach(d => {
 						const fullLabel = formatMgrDeviceLabel(d);
-						const isDim = !!(d.capabilities && d.capabilities.controls && d.capabilities.controls.dimmable) || d.cat === '0x01';
+						const isDim = !d.forceOnOff && (!!(d.capabilities && d.capabilities.controls && d.capabilities.controls.dimmable) || d.cat === '0x01');
 						$('<option>', {
 							value: d.address,
 							text: `${fullLabel} [${d.address}]`

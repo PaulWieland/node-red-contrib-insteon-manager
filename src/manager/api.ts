@@ -123,6 +123,14 @@ function clearLinkingTimers(): void {
 	if (linkingRearmTimeout) { clearTimeout(linkingRearmTimeout); linkingRearmTimeout = null; }
 }
 
+function resetLinkingSessionTimeout(RED: Red): void {
+	if (linkingTimeout) { clearTimeout(linkingTimeout); linkingTimeout = null; }
+	linkingState.expiresAt = new Date(Date.now() + LINKING_SESSION_TIMEOUT_MS).toISOString();
+	linkingTimeout = setTimeout(() => {
+		stopLinkingSession(RED, { sendCancel: true, reason: 'timeout' }).catch(() => {});
+	}, LINKING_SESSION_TIMEOUT_MS);
+}
+
 function resetLinkingKeepalive(): void {
 	if (linkingKeepalive) { clearInterval(linkingKeepalive); linkingKeepalive = null; }
 	linkingKeepalive = setInterval(() => {
@@ -156,12 +164,12 @@ async function stopLinkingSession(
 		try {
 			await runPlmJob('Exiting PLM linking mode...', async () => {
 				if (activeModemNode?.plm?.connected) {
-					await activeModemNode.plm.cancelLinking();
+					// PLM may return NAK if it already exited linking mode on its own; never abort post-linking sync
+					await activeModemNode.plm.cancelLinking().catch(() => {});
+					await new Promise(r => setTimeout(r, 500));
 				}
 			});
-		} catch (err) {
-			if (options.reason === 'manual') throw err;
-		}
+		} catch {}
 	}
 
 	if (wasActive || options.reason === 'manual') {
@@ -177,6 +185,8 @@ async function stopLinkingSession(
 			const plm = getActivePlm();
 			const plmAddr = Utilities.toAddressString(plm.info.id);
 			const store = getManagerStore(RED);
+			await plm.syncLinks();
+			if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
 			// Ensure every newly linked device also has the reverse reporting link (Device Controller G1 -> PLM Responder G1)
 			for (const addr of addressesToSync) {
 				try {
@@ -197,10 +207,18 @@ async function stopLinkingSession(
 			}
 			await plm.syncLinks();
 			if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
-			await new Promise(r => setTimeout(r, 1000));
+			await new Promise(r => setTimeout(r, 500));
 		}).catch(() => {});
 		for (const addr of addressesToSync) {
-			syncDeviceEeprom(RED, addr).catch(() => {});
+			runPlmJob(`Syncing EEPROM for ${addr}...`, async () => {
+				try {
+					await syncDeviceEepromUnlocked(RED, addr);
+				} catch {
+					// Brief retry in case the device was still settling after linking
+					await new Promise(r => setTimeout(r, 1000));
+					await syncDeviceEepromUnlocked(RED, addr).catch(() => {});
+				}
+			}).catch(() => {});
 		}
 	}
 
@@ -302,6 +320,8 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 		if (!linkingState.linkedDevices.includes(addr)) {
 			linkingState.linkedDevices.push(addr);
 		}
+		// Reset the 10-minute inactivity timer every time a new device is linked
+		resetLinkingSessionTimeout(RED);
 		broadcastEvent('linking-status', linkingState);
 		broadcastEvent('linking-completed', { device, group: p.allLinkGroup, linkCode: p.linkCode, continuous: true });
 
@@ -454,9 +474,29 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 
 function enrichDevice(dev: any): any {
 	if (!dev) return dev;
+	const baseCaps = getDeviceCapabilities(dev.cat, dev.subcat, dev.description || dev.model);
+	const rawDimmable = !!baseCaps.controls.dimmable;
+	const capabilities = dev.forceOnOff
+		? {
+			...baseCaps,
+			controls: {
+				...baseCaps.controls,
+				rawDimmable,
+				dimmable: false
+			},
+			operatingFlags: baseCaps.operatingFlags.filter(f => f !== 'resumeDim'),
+			extendedProperties: baseCaps.extendedProperties.filter(p => p !== 'rampRate' && p !== 'onLevel')
+		}
+		: {
+			...baseCaps,
+			controls: {
+				...baseCaps.controls,
+				rawDimmable
+			}
+		};
 	return {
 		...dev,
-		capabilities: getDeviceCapabilities(dev.cat, dev.subcat, dev.description || dev.model)
+		capabilities
 	};
 }
 
@@ -571,6 +611,17 @@ export async function executeSceneCommand(
 	const sc = state.scenes[String(group)];
 	const hasLevel = typeof opts.level === 'number' && Number.isFinite(opts.level);
 
+	const sceneHasForceOnOff = (() => {
+		const addrs = new Set<string>();
+		if (sc?.members && sc.members.length > 0) sc.members.forEach(m => addrs.add(m.address.toUpperCase()));
+		else (state.plm?.links || []).filter(l => l.group === group).forEach(l => addrs.add(l.device.toUpperCase()));
+		for (const a of addrs) {
+			if (state.devices[a]?.forceOnOff) return true;
+		}
+		return false;
+	})();
+	const effectiveFast = !!(opts.fast || sceneHasForceOnOff);
+
 	if (hasLevel) {
 		const enabled = (opts.allowDiscreteBrightnessOverride !== false) && (sc?.allowDiscreteBrightness !== false);
 		if (!enabled) {
@@ -582,7 +633,7 @@ export async function executeSceneCommand(
 		const pct = Math.round(Math.max(0, Math.min(100, opts.level!)));
 		if (pct === 0) {
 			await runPlmJob(`Sending Scene ${group} OFF...`, async () => {
-				const cmd1: Byte = opts.fast ? 0x14 : 0x13;
+				const cmd1: Byte = effectiveFast ? 0x14 : 0x13;
 				await plm.sendAllLinkCommand(group as Byte, cmd1, 0x00);
 			});
 			const now = new Date().toISOString();
@@ -636,7 +687,7 @@ export async function executeSceneCommand(
 		for (const addr of memberAddrs) {
 			const dev = state.devices[addr];
 			const caps = getDeviceCapabilities(dev?.cat, dev?.subcat, dev?.description || dev?.model);
-			if (caps.controls.dimmable) {
+			if (!dev?.forceOnOff && caps.controls.dimmable) {
 				dimmableAddrs.push(addr);
 			} else {
 				skippedNonDimmable.push(addr);
@@ -702,7 +753,7 @@ export async function executeSceneCommand(
 	}
 
 	const status: 'on' | 'off' = opts.status === 'off' ? 'off' : 'on';
-	const cmd1: Byte = status === 'on' ? (opts.fast ? 0x12 : 0x11) : (opts.fast ? 0x14 : 0x13);
+	const cmd1: Byte = status === 'on' ? (effectiveFast ? 0x12 : 0x11) : (effectiveFast ? 0x14 : 0x13);
 	const cmd2: Byte = status === 'on' ? 0xFF : 0x00;
 	await runPlmJob(`Sending Scene ${group} ${status.toUpperCase()}...`, async () => {
 		await plm.sendAllLinkCommand(group as Byte, cmd1, cmd2);
@@ -1023,10 +1074,7 @@ export function registerManagerRoutes(RED: Red): void {
 		const rawState = store.getState();
 		const enrichedDevices: Record<string, any> = {};
 		for (const [addr, dev] of Object.entries(rawState.devices)) {
-			enrichedDevices[addr] = {
-				...dev,
-				capabilities: getDeviceCapabilities(dev.cat, dev.subcat, dev.description || dev.model)
-			};
+			enrichedDevices[addr] = enrichDevice(dev);
 		}
 		res.json({
 			connected: !!(activeModemNode?.plm?.connected),
@@ -1090,7 +1138,7 @@ export function registerManagerRoutes(RED: Red): void {
 	RED.httpAdmin.put('/insteon-manager/api/devices/:address', jsonBody, (req: Request, res: Response) => {
 		const address = req.params.address.toUpperCase();
 		const allowed: any = {};
-		for (const key of ['name', 'areaName', 'room', 'role', 'masterAddress', 'areaId', 'x', 'y', 'notes', 'keypadMode']) {
+		for (const key of ['name', 'areaName', 'room', 'role', 'masterAddress', 'areaId', 'x', 'y', 'notes', 'keypadMode', 'forceOnOff']) {
 			if (req.body[key] !== undefined) allowed[key] = req.body[key];
 		}
 		// Keep areaName in sync when placed on an area map
@@ -1602,6 +1650,7 @@ export function registerManagerRoutes(RED: Red): void {
 	RED.httpAdmin.post('/insteon-manager/api/devices/:address/command', jsonBody, async (req: Request, res: Response) => {
 		const address = req.params.address.toUpperCase();
 		const { command, level } = req.body || {};
+		const forceOnOff = !!store.getState().devices[address]?.forceOnOff;
 		const pct = typeof level === 'number' ? Math.max(0, Math.min(100, level)) : 100;
 		const levelByte = Math.round((pct / 100) * 255) as Byte;
 
@@ -1609,12 +1658,45 @@ export function registerManagerRoutes(RED: Red): void {
 		let cmd2: Byte = levelByte;
 		let newLevel: number | undefined = pct;
 		let outletTarget: { outlet: 1 | 2; on: boolean } | null = null;
+
+		if (forceOnOff && ['brighten', 'dim-step', 'start-dim-up', 'start-dim-down', 'stop-dim'].includes(command)) {
+			res.status(400).json({ ok: false, error: 'Dimming is disabled for this device (On/Off Only mode)' });
+			return;
+		}
+
 		switch (command) {
-			case 'on': cmd1 = 0x11; cmd2 = levelByte; newLevel = pct; break;
-			case 'off': cmd1 = 0x13; cmd2 = 0x00; newLevel = 0; break;
-			case 'fast-on': cmd1 = 0x12; cmd2 = levelByte; newLevel = pct; break;
-			case 'fast-off': cmd1 = 0x14; cmd2 = 0x00; newLevel = 0; break;
-			case 'dim': cmd1 = 0x11; cmd2 = levelByte; newLevel = pct; break;
+			case 'on':
+				cmd1 = forceOnOff ? 0x12 : 0x11;
+				cmd2 = forceOnOff ? 0xFF : levelByte;
+				newLevel = forceOnOff ? 100 : pct;
+				break;
+			case 'off':
+				cmd1 = forceOnOff ? 0x14 : 0x13;
+				cmd2 = 0x00;
+				newLevel = 0;
+				break;
+			case 'fast-on':
+				cmd1 = 0x12;
+				cmd2 = forceOnOff ? 0xFF : levelByte;
+				newLevel = forceOnOff ? 100 : pct;
+				break;
+			case 'fast-off':
+				cmd1 = 0x14;
+				cmd2 = 0x00;
+				newLevel = 0;
+				break;
+			case 'dim':
+				if (forceOnOff) {
+					const wantOn = pct > 0;
+					cmd1 = wantOn ? 0x12 : 0x14;
+					cmd2 = wantOn ? 0xFF : 0x00;
+					newLevel = wantOn ? 100 : 0;
+				} else {
+					cmd1 = 0x11;
+					cmd2 = levelByte;
+					newLevel = pct;
+				}
+				break;
 			case 'beep': cmd1 = 0x30; cmd2 = 0x00; newLevel = undefined; break;
 			case 'brighten': cmd1 = 0x15; cmd2 = 0x00; newLevel = undefined; break;
 			case 'dim-step': cmd1 = 0x16; cmd2 = 0x00; newLevel = undefined; break;
@@ -2400,6 +2482,7 @@ export function registerManagerRoutes(RED: Red): void {
 						y: dev.y ?? null,
 						notes: dev.notes,
 						...(dev.keypadMode === 6 || dev.keypadMode === 8 ? { keypadMode: dev.keypadMode } : {}),
+						...(dev.forceOnOff !== undefined ? { forceOnOff: !!dev.forceOnOff } : {}),
 						...(dev.model ? { model: dev.model } : {}),
 						...(dev.description ? { description: dev.description } : {}),
 						...(dev.cat ? { cat: dev.cat } : {}),
