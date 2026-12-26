@@ -1,0 +1,56 @@
+[
+    {
+        "id": "insteon_plm_tab",
+        "type": "tab",
+        "label": "Insteon PLM Direct",
+        "disabled": false,
+        "info": "Example showing direct low-level communication with the Insteon PowerLinc Modem."
+    },
+    {
+        "id": "insteon_plm_inject",
+        "type": "inject",
+        "z": "insteon_plm_tab",
+        "name": "Get PLM Info",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "topic": "getInfo",
+        "x": 150,
+        "y": 120,
+        "wires": [
+            [
+                "insteon_plm_node"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_plm_node",
+        "type": "insteon-powerlinc-modem",
+        "z": "insteon_plm_tab",
+        "modem": "",
+        "name": "Insteon PLM",
+        "x": 360,
+        "y": 120,
+        "wires": [
+            [
+                "insteon_plm_debug"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_plm_debug",
+        "type": "debug",
+        "z": "insteon_plm_tab",
+        "name": "PLM Response",
+        "active": true,
+        "tosidebar": true,
+        "complete": "true",
+        "targetType": "full",
+        "x": 570,
+        "y": 120,
+        "wires": []
+    }
+]

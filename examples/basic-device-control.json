@@ -1,0 +1,107 @@
+[
+    {
+        "id": "insteon_example_tab",
+        "type": "tab",
+        "label": "Insteon Basic Control",
+        "disabled": false,
+        "info": "Basic example showing how to send commands to an Insteon device and subscribe to state changes."
+    },
+    {
+        "id": "insteon_inject_on",
+        "type": "inject",
+        "z": "insteon_example_tab",
+        "name": "Turn On (100%)",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            },
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "on",
+        "payload": "100",
+        "payloadType": "num",
+        "x": 160,
+        "y": 100,
+        "wires": [
+            [
+                "insteon_device_cmd"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_inject_off",
+        "type": "inject",
+        "z": "insteon_example_tab",
+        "name": "Turn Off",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "off",
+        "x": 140,
+        "y": 160,
+        "wires": [
+            [
+                "insteon_device_cmd"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_device_cmd",
+        "type": "insteon-device-command",
+        "z": "insteon_example_tab",
+        "device": "",
+        "deviceName": "",
+        "name": "Insteon Device Out",
+        "command": "",
+        "onLevel": "",
+        "x": 400,
+        "y": 130,
+        "wires": []
+    },
+    {
+        "id": "insteon_device_sub",
+        "type": "insteon-device-subscribe",
+        "z": "insteon_example_tab",
+        "device": "",
+        "deviceName": "",
+        "name": "Insteon Device In",
+        "subtype": "",
+        "selectedEvents": null,
+        "x": 160,
+        "y": 260,
+        "wires": [
+            [
+                "insteon_debug_events"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_debug_events",
+        "type": "debug",
+        "z": "insteon_example_tab",
+        "name": "Device Events",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "x": 390,
+        "y": 260,
+        "wires": []
+    }
+]

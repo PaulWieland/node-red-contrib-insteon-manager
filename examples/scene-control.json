@@ -1,0 +1,89 @@
+[
+    {
+        "id": "insteon_scene_tab",
+        "type": "tab",
+        "label": "Insteon Scene Control",
+        "disabled": false,
+        "info": "Example showing how to trigger an Insteon scene and subscribe to scene activation events."
+    },
+    {
+        "id": "insteon_scene_inject_on",
+        "type": "inject",
+        "z": "insteon_scene_tab",
+        "name": "Scene On",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "topic": "on",
+        "x": 140,
+        "y": 100,
+        "wires": [
+            [
+                "insteon_scene_cmd"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_scene_inject_off",
+        "type": "inject",
+        "z": "insteon_scene_tab",
+        "name": "Scene Off",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "topic": "off",
+        "x": 140,
+        "y": 160,
+        "wires": [
+            [
+                "insteon_scene_cmd"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_scene_cmd",
+        "type": "insteon-scene-command",
+        "z": "insteon_scene_tab",
+        "scene": "",
+        "sceneName": "",
+        "name": "Insteon Scene Out",
+        "x": 380,
+        "y": 130,
+        "wires": []
+    },
+    {
+        "id": "insteon_scene_sub",
+        "type": "insteon-scene-subscribe",
+        "z": "insteon_scene_tab",
+        "scene": "",
+        "sceneName": "",
+        "source": "",
+        "name": "Insteon Scene In",
+        "x": 150,
+        "y": 260,
+        "wires": [
+            [
+                "insteon_scene_debug"
+            ]
+        ]
+    },
+    {
+        "id": "insteon_scene_debug",
+        "type": "debug",
+        "z": "insteon_scene_tab",
+        "name": "Scene Events",
+        "active": true,
+        "tosidebar": true,
+        "complete": "true",
+        "targetType": "full",
+        "x": 380,
+        "y": 260,
+        "wires": []
+    }
+]

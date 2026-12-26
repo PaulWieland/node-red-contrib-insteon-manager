@@ -46,7 +46,8 @@
 		}
 	},
 	"files": [
-		"dist/"
+		"dist/",
+		"examples/"
 	],
 	"devDependencies": {
 		"@types/async": "^3.2.25",
