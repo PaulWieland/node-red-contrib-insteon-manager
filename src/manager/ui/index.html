@@ -157,11 +157,13 @@
 
   .map-stage-wrap {
     flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center;
-    padding: 18px; background: #eaeaea;
+    padding: 18px; background: #eaeaea; -webkit-overflow-scrolling: touch;
   }
+  .map-stage-wrap.zoomed { align-items: flex-start; justify-content: flex-start; }
   /* Node-RED canvas grid look */
   .map-stage {
     position: relative; width: 100%; max-width: 1120px; aspect-ratio: 16 / 10;
+    flex-shrink: 0;
     background-color: #ffffff;
     background-image:
       linear-gradient(#eeeeee 1px, transparent 1px),
@@ -170,38 +172,148 @@
     border: 1px solid #cccccc; border-radius: var(--radius); overflow: hidden;
     box-shadow: 0 2px 6px rgba(0,0,0,.08);
     user-select: none;
+    transition: border-color .15s, box-shadow .15s;
   }
-  .map-stage.drag-over { border-color: var(--nr-blue); box-shadow: inset 0 0 0 2px var(--nr-blue); }
+  .map-stage.has-image { background-image: none; }
+  .map-stage.edit-mode {
+    border: 2px dashed var(--nr-blue);
+    box-shadow: 0 0 0 3px rgba(45,127,184,.12), 0 2px 6px rgba(0,0,0,.08);
+  }
+  .map-stage.drag-over { border: 2px solid var(--nr-blue); box-shadow: inset 0 0 0 2px var(--nr-blue); }
   .map-stage img.area-img {
     width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block;
   }
   .map-empty-hint {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; pointer-events: none;
-    color: var(--muted); text-align: center; gap: 6px; padding: 20px;
+    color: var(--muted); text-align: center; gap: 8px; padding: 20px;
   }
+  .map-empty-hint .btn { pointer-events: auto; }
 
-  /* Node-RED Flow-Node Style Pins on Area Map */
-  .map-pin {
-    position: absolute; transform: translate(-50%, -50%);
-    background: #ffffff; border: 1px solid #999999; border-left: 6px solid var(--nr-blue);
-    border-radius: 5px; padding: 4px 10px 4px 8px;
-    display: flex; align-items: center; gap: 6px; cursor: grab;
-    box-shadow: 0 2px 6px rgba(0,0,0,.18); white-space: nowrap;
-    touch-action: none;
-    transition: border-color .15s, box-shadow .15s;
+  #view-area-map:not(.map-edit-mode) .sidebar { display: none; }
+  .map-edit-only { display: none; align-items: center; gap: 6px; }
+  #view-area-map.map-edit-mode .map-edit-only { display: inline-flex; }
+  .map-toolbar-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .map-zoom-group {
+    display: inline-flex; align-items: center; border: 1px solid #cccccc;
+    border-radius: var(--radius); overflow: hidden; background: #ffffff;
   }
-  .map-pin:hover { border-color: #444444; z-index: 10; }
-  .map-pin.selected { border-color: #ff7f0e; box-shadow: 0 0 0 2px rgba(255,127,14,.45), 0 2px 8px rgba(0,0,0,.22); z-index: 15; }
-  .map-pin.pulse { animation: pinPulse 1s ease-out; }
+  .map-zoom-group button {
+    background: transparent; border: none; padding: 3px 7px; font-size: 11.5px;
+    color: #444444; cursor: pointer; line-height: 1.2;
+  }
+  .map-zoom-group button:hover { background: #eeeeee; color: #111111; }
+  .map-zoom-group button + button { border-left: 1px solid #dddddd; }
+  .map-zoom-group .map-zoom-val { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 500; }
+
+  #edit-mode-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 14px; background: #e3f2fd; border-bottom: 1px solid #90caf9;
+    color: #0d47a1; font-size: 12px; font-weight: 500;
+  }
+  #view-area-map.map-edit-mode #edit-mode-bar { display: flex; }
+
+  /* Lollipop Pins on Area Map (anchored at exact x%, y%) */
+  .map-pin {
+    position: absolute; width: 0; height: 0;
+    cursor: pointer; touch-action: auto; z-index: 2;
+  }
+  .map-stage.edit-mode .map-pin { cursor: grab; touch-action: none; }
+  .map-pin:hover { z-index: 20; }
+  .map-pin.selected { z-index: 18; }
+
+  .map-pin-anchor {
+    position: absolute; left: 0; top: 0; transform: translate(-50%, -50%);
+    width: 12px; height: 12px; border-radius: 50%;
+    background: #888888; border: 2px solid #ffffff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.45);
+    transition: transform .12s, box-shadow .15s, background .15s;
+  }
+  /* Generous invisible touch target */
+  .map-pin-anchor::before {
+    content: ''; position: absolute; inset: -11px; border-radius: 50%;
+  }
+  .map-pin-anchor.online { background: #43a047; }
+  .map-pin-anchor.offline { background: #cc3333; }
+  .map-pin-anchor.unlinked { background: #d97706; }
+  .map-pin.is-on .map-pin-anchor {
+    background: #f59e0b;
+    box-shadow: 0 0 0 3px rgba(245,158,11,.35), 0 1px 4px rgba(0,0,0,.45);
+  }
+  .map-pin:hover .map-pin-anchor { transform: translate(-50%, -50%) scale(1.2); }
+  .map-pin.selected .map-pin-anchor {
+    transform: translate(-50%, -50%) scale(1.25);
+    box-shadow: 0 0 0 3px rgba(255,127,14,.55), 0 1px 5px rgba(0,0,0,.5);
+  }
+  .map-pin.snapping .map-pin-anchor {
+    box-shadow: 0 0 0 3px rgba(45,127,184,.75), 0 1px 6px rgba(0,0,0,.5);
+  }
+  .map-pin.pulse .map-pin-anchor { animation: pinPulse 1s ease-out; }
   @keyframes pinPulse {
     0% { box-shadow: 0 0 0 0 rgba(85,170,85,.85); }
-    100% { box-shadow: 0 0 0 16px rgba(85,170,85,0); }
+    100% { box-shadow: 0 0 0 18px rgba(85,170,85,0); }
   }
-  .map-pin.is-on { background: #fffbeb; border-left-color: #d97706; }
-  .map-pin.dragging-out { opacity: .6; border-color: #c62828; border-left-color: #c62828; background: #ffebee; }
+
+  .map-leaders {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 1; overflow: visible;
+  }
+  .map-stage.pins-compact .map-leader-line { display: none; }
+  .map-gang-plate {
+    fill: rgba(255, 255, 255, 0.88);
+    stroke: rgba(55, 65, 81, 0.45);
+    stroke-width: 1.25;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,.22));
+  }
+  .map-leader-line {
+    stroke: rgba(55, 65, 81, 0.55); stroke-width: 1.5; stroke-linecap: round;
+    transition: stroke .12s, stroke-width .12s;
+  }
+  .map-leader-line.is-on { stroke: rgba(217, 119, 6, 0.75); }
+  .map-leader-line.hover { stroke: #111111; stroke-width: 2.2; }
+  .map-leader-line.selected { stroke: #ff7f0e; stroke-width: 2.2; }
+
+  .map-pin-card {
+    position: absolute; left: 0; bottom: 14px; transform: translateX(-50%);
+    background: #ffffff; border: 1px solid #999999; border-left: 5px solid var(--nr-blue);
+    border-radius: 5px; padding: 3px 8px 3px 7px;
+    display: flex; align-items: center; gap: 5px;
+    box-shadow: 0 2px 6px rgba(0,0,0,.18); white-space: nowrap;
+    transition: border-color .15s, box-shadow .15s, opacity .12s;
+  }
+  .map-pin:hover .map-pin-card { border-color: #444444; box-shadow: 0 3px 10px rgba(0,0,0,.22); }
+  .map-pin.selected .map-pin-card {
+    border-color: #ff7f0e;
+    box-shadow: 0 0 0 2px rgba(255,127,14,.45), 0 2px 8px rgba(0,0,0,.22);
+  }
+  .map-pin.is-on .map-pin-card { background: #fffbeb; border-left-color: #d97706; }
+
+  /* Compact-mode stem (only used when pins-compact hides SVG leaders) */
+  .map-pin-stem {
+    display: none;
+    position: absolute; left: 0; bottom: 5px; transform: translateX(-50%);
+    width: 2px; height: 10px; background: rgba(50,50,50,.55);
+    pointer-events: none;
+  }
+  .map-stage.pins-compact .map-pin-stem { display: block; }
+  .map-pin.pin-below .map-pin-stem { bottom: auto; top: 5px; }
+  .map-pin.pin-below .map-pin-card { bottom: auto; top: 14px; }
+  .map-pin.pin-left .map-pin-card { transform: translateX(-14px); }
+  .map-pin.pin-right .map-pin-card { transform: translateX(calc(-100% + 14px)); }
+
+  /* Compact / Mobile Pin Mode: show crisp status dots, reveal label on hover or selection */
+  .map-stage.pins-compact .map-pin-anchor { width: 15px; height: 15px; border-width: 2.5px; }
+  .map-stage.pins-compact .map-pin-stem,
+  .map-stage.pins-compact .map-pin-card { opacity: 0; pointer-events: none; }
+  .map-stage.pins-compact .map-pin:hover .map-pin-stem,
+  .map-stage.pins-compact .map-pin:hover .map-pin-card,
+  .map-stage.pins-compact .map-pin.selected .map-pin-stem,
+  .map-stage.pins-compact .map-pin.selected .map-pin-card { opacity: 1; pointer-events: auto; }
+
+  .map-pin.dragging-out .map-pin-anchor { background: #c62828; }
+  .map-pin.dragging-out .map-pin-card { opacity: .7; border-color: #c62828; border-left-color: #c62828; background: #ffebee; }
   .sidebar.drop-remove { background: #fff5f5; box-shadow: inset 0 0 0 2px #c62828; }
-  .map-pin-label { font-size: 12px; font-weight: 500; color: #222222; }
+  .map-pin-label { font-size: 11.5px; font-weight: 500; color: #222222; }
 
   /* Tables & Cards Views */
   .page-scroll { flex: 1; overflow-y: auto; padding: 18px; max-width: 1200px; margin: 0 auto; width: 100%; }
@@ -340,8 +452,10 @@
     .sidebar {
       width: 100%; max-height: 30vh; border-right: none; border-top: 1px solid var(--border);
     }
-    .map-stage-wrap { padding: 10px; }
-    .map-toolbar { padding: 6px 10px; }
+    .map-stage-wrap { padding: 8px; }
+    .map-toolbar { padding: 6px 10px; gap: 6px; }
+    .map-toolbar-actions { width: 100%; justify-content: space-between; }
+    #edit-mode-bar { padding: 6px 10px; font-size: 11.5px; }
 
     .page-scroll { padding: 12px; }
     .scenes-grid { grid-template-columns: 1fr; }
@@ -406,12 +520,24 @@
     <div class="map-workspace">
       <div class="map-toolbar">
         <div id="area-tabs" class="area-tabs"></div>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <input type="file" id="area-file-input" accept="image/*" style="display:none;">
-          <button id="btn-upload-map" class="btn btn-sm">Upload Area Plan</button>
-          <button id="btn-add-area" class="btn btn-sm">+ Area</button>
-          <button id="btn-delete-area" class="btn btn-sm btn-danger">Delete Area</button>
+        <div class="map-toolbar-actions">
+          <div class="map-zoom-group" title="Map Zoom">
+            <button id="btn-zoom-out" type="button" title="Zoom out">−</button>
+            <button id="btn-zoom-reset" type="button" class="map-zoom-val" title="Reset zoom">100%</button>
+            <button id="btn-zoom-in" type="button" title="Zoom in">+</button>
+          </div>
+          <button id="btn-map-labels" type="button" class="btn btn-sm" title="Toggle pin labels">Labels</button>
+          <span class="map-edit-only">
+            <input type="file" id="area-file-input" accept="image/*" style="display:none;">
+            <button id="btn-upload-map" type="button" class="btn btn-sm">Upload Plan</button>
+            <button id="btn-add-area" type="button" class="btn btn-sm">+ Area</button>
+            <button id="btn-delete-area" type="button" class="btn btn-sm btn-danger">Delete Area</button>
+          </span>
+          <button id="btn-map-edit" type="button" class="btn btn-sm">Edit Layout</button>
         </div>
+      </div>
+      <div id="edit-mode-bar">
+        <span><strong>Edit Layout</strong> — Drag pins to move (nearby pins auto-snap into multi-gang boxes; hold <kbd>Alt</kbd> for free placement), drag outside to remove, or place from the sidebar.</span>
       </div>
       <div id="place-hint-bar">
         <span id="place-hint-text">Tap anywhere on the area map to place device</span>
@@ -420,8 +546,9 @@
       <div class="map-stage-wrap">
         <div id="map-stage" class="map-stage">
           <div id="map-empty-hint" class="map-empty-hint">
-            <div style="font-size:15px; font-weight:600; color:var(--text);">Drag devices here from the left sidebar</div>
-            <div>Upload an area plan image above, or place devices directly on the grid. Positions save automatically.</div>
+            <div style="font-size:15px; font-weight:600; color:var(--text);">No devices placed on this area yet</div>
+            <div>Click <strong>Edit Layout</strong> to upload a floor plan and place devices on the map.</div>
+            <button id="btn-empty-edit" type="button" class="btn btn-sm btn-primary" style="margin-top:4px;">Edit Layout</button>
           </div>
         </div>
       </div>
@@ -736,9 +863,16 @@
     const openRaw = (params.get('open') || '').split(',').map(normalizeTabToken).filter(Boolean);
     const activeTok = scene ? `scene:${scene}` : device;
     if (activeTok && !openRaw.includes(activeTok)) openRaw.push(activeTok);
+    const rawLabels = params.get('mapLabels');
+    const mapLabels = (rawLabels === 'show' || rawLabels === 'hide') ? rawLabels : 'auto';
+    const rawZoom = Number(params.get('mapZoom'));
+    const mapZoom = [100, 125, 150, 200].includes(rawZoom) ? rawZoom : 100;
     return {
       tab: validTabs.includes(tab) ? tab : 'area-map',
       area: params.get('area') || params.get('floor') || null,
+      mapEdit: params.get('mapEdit') === '1',
+      mapLabels,
+      mapZoom,
       device,
       scene,
       open: openRaw,
@@ -779,6 +913,9 @@
     route = { ...route, ...nextPatch, open: nextOpen };
     const params = new URLSearchParams();
     if (route.area) params.set('area', route.area);
+    if (route.mapEdit) params.set('mapEdit', '1');
+    if (route.mapLabels && route.mapLabels !== 'auto') params.set('mapLabels', route.mapLabels);
+    if (route.mapZoom && route.mapZoom !== 100) params.set('mapZoom', String(route.mapZoom));
     if (route.scene) params.set('scene', route.scene);
     else if (route.device) params.set('device', route.device);
     if (route.open && route.open.length > 1) params.set('open', route.open.join(','));
@@ -1168,8 +1305,318 @@
     }
   }
 
+  function isMapCompact() {
+    if (route.mapLabels === 'hide') return true;
+    if (route.mapLabels === 'show') return false;
+    return window.innerWidth <= 860;
+  }
+
+  function pinStatusClass(dev) {
+    if (dev.unlinked) return 'unlinked';
+    if (dev.online === true) return 'online';
+    if (dev.online === false) return 'offline';
+    return '';
+  }
+
+  function snapPinToGang(rawXPct, rawYPct, excludeAddr, stageEl, rect, bypassSnap = false) {
+    if (bypassSnap || !stageEl || !rect || rect.width < 40 || rect.height < 40) {
+      return { x: rawXPct, y: rawYPct, snapped: false, clusterAddrs: [] };
+    }
+    const SNAP_RADIUS_PX = 22;
+    const SLOT_PX = 13;
+    const rawX = (rawXPct / 100) * rect.width;
+    const rawY = (rawYPct / 100) * rect.height;
+
+    const others = [...stageEl.querySelectorAll('.map-pin')]
+      .filter(el => el.dataset.address !== excludeAddr)
+      .map(el => ({
+        addr: el.dataset.address,
+        px: ((parseFloat(el.style.left) || 0) / 100) * rect.width,
+        py: ((parseFloat(el.style.top) || 0) / 100) * rect.height
+      }));
+
+    if (!others.length) return { x: rawXPct, y: rawYPct, snapped: false, clusterAddrs: [] };
+
+    let nearest = null;
+    let nearestDist = Infinity;
+    for (const o of others) {
+      const dist = Math.hypot(rawX - o.px, rawY - o.py);
+      if (dist < nearestDist) {
+        nearestDist = dist;
+        nearest = o;
+      }
+    }
+    if (!nearest || nearestDist > SNAP_RADIUS_PX) {
+      return { x: rawXPct, y: rawYPct, snapped: false, clusterAddrs: [] };
+    }
+
+    // Gather all pins already in the same horizontal gang row as `nearest`
+    const cluster = [nearest];
+    const used = new Set([nearest.addr]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      const minX = Math.min(...cluster.map(c => c.px));
+      const maxX = Math.max(...cluster.map(c => c.px));
+      const avgY = cluster.reduce((s, c) => s + c.py, 0) / cluster.length;
+      for (const o of others) {
+        if (used.has(o.addr)) continue;
+        if (Math.abs(o.py - avgY) <= 8 && o.px >= minX - (SLOT_PX + 7) && o.px <= maxX + (SLOT_PX + 7)) {
+          cluster.push(o);
+          used.add(o.addr);
+          grew = true;
+        }
+      }
+    }
+
+    const minX = Math.min(...cluster.map(c => c.px));
+    const maxX = Math.max(...cluster.map(c => c.px));
+    const avgY = cluster.reduce((s, c) => s + c.py, 0) / cluster.length;
+
+    const leftSlotX = minX - SLOT_PX;
+    const rightSlotX = maxX + SLOT_PX;
+    const minBoundX = 0.015 * rect.width;
+    const maxBoundX = 0.985 * rect.width;
+    const leftValid = leftSlotX >= minBoundX;
+    const rightValid = rightSlotX <= maxBoundX;
+
+    let targetX = rightSlotX;
+    if (leftValid && rightValid) {
+      targetX = Math.abs(rawX - leftSlotX) < Math.abs(rawX - rightSlotX) ? leftSlotX : rightSlotX;
+    } else if (leftValid) {
+      targetX = leftSlotX;
+    } else if (rightValid) {
+      targetX = rightSlotX;
+    } else {
+      return { x: rawXPct, y: rawYPct, snapped: false, clusterAddrs: [] };
+    }
+
+    return {
+      x: Math.max(1.5, Math.min(98.5, (targetX / rect.width) * 100)),
+      y: Math.max(1.5, Math.min(98.5, (avgY / rect.height) * 100)),
+      snapped: true,
+      clusterAddrs: cluster.map(c => c.addr)
+    };
+  }
+
+  function buildGangPlatesSvg(items) {
+    const plates = [];
+    const visited = new Set();
+    for (let i = 0; i < items.length; i++) {
+      if (visited.has(i)) continue;
+      const comp = [items[i]];
+      visited.add(i);
+      const queue = [items[i]];
+      while (queue.length) {
+        const cur = queue.shift();
+        for (let j = 0; j < items.length; j++) {
+          if (visited.has(j)) continue;
+          const dist = Math.hypot(cur.ax - items[j].ax, cur.ay - items[j].ay);
+          if (dist <= 18) {
+            visited.add(j);
+            comp.push(items[j]);
+            queue.push(items[j]);
+          }
+        }
+      }
+      if (comp.length >= 2) {
+        const pad = 9;
+        const minX = Math.min(...comp.map(c => c.ax)) - pad;
+        const maxX = Math.max(...comp.map(c => c.ax)) + pad;
+        const minY = Math.min(...comp.map(c => c.ay)) - pad;
+        const maxY = Math.max(...comp.map(c => c.ay)) + pad;
+        plates.push(
+          `<rect class="map-gang-plate" x="${minX.toFixed(1)}" y="${minY.toFixed(1)}" width="${(maxX - minX).toFixed(1)}" height="${(maxY - minY).toFixed(1)}" rx="9" ry="9" />`
+        );
+      }
+    }
+    return plates;
+  }
+
+  function layoutMapLabels() {
+    const stage = document.getElementById('map-stage');
+    if (!stage) return;
+    const svg = stage.querySelector('svg.map-leaders');
+    const pins = [...stage.querySelectorAll('.map-pin')];
+    if (!pins.length) {
+      if (svg) svg.innerHTML = '';
+      return;
+    }
+
+    const stageW = stage.clientWidth;
+    const stageH = stage.clientHeight;
+    if (stageW < 40 || stageH < 40) return;
+
+    const compact = stage.classList.contains('pins-compact');
+    const PAD = 6;
+    const GAP = 4;
+    const STEM = 14;
+    const DOT_R = 10;
+
+    // Measure each pin anchor and label card size
+    const items = pins.map(pin => {
+      const card = pin.querySelector('.map-pin-card');
+      const xPct = parseFloat(pin.style.left) || 0;
+      const yPct = parseFloat(pin.style.top) || 0;
+      const ax = (xPct / 100) * stageW;
+      const ay = (yPct / 100) * stageH;
+      const w = card ? card.offsetWidth : 80;
+      const h = card ? card.offsetHeight : 24;
+      const preferBelow = ay < (h + STEM + PAD + 4);
+      const x = Math.max(PAD, Math.min(stageW - w - PAD, ax - w / 2));
+      const y = preferBelow
+        ? Math.min(stageH - h - PAD, ay + STEM)
+        : Math.max(PAD, ay - STEM - h);
+      return {
+        pin, card,
+        addr: pin.dataset.address,
+        isOn: pin.classList.contains('is-on'),
+        selected: pin.classList.contains('selected'),
+        ax, ay, w, h, x, y
+      };
+    });
+
+    const plates = buildGangPlatesSvg(items);
+
+    // In compact mode, keep multi-gang plates visible and let hovered/selected labels use CSS positioning
+    if (compact) {
+      pins.forEach(pin => {
+        const card = pin.querySelector('.map-pin-card');
+        if (card) {
+          card.style.left = '';
+          card.style.top = '';
+          card.style.bottom = '';
+          card.style.transform = '';
+        }
+      });
+      if (svg) {
+        svg.setAttribute('viewBox', `0 0 ${stageW} ${stageH}`);
+        svg.innerHTML = plates.join('');
+      }
+      return;
+    }
+
+    // Deterministic top-to-bottom, left-to-right order so nearby pins stack cleanly
+    items.sort((a, b) => (a.ay - b.ay) || (a.ax - b.ax));
+
+    const clampBox = (it) => {
+      it.x = Math.max(PAD, Math.min(stageW - it.w - PAD, it.x));
+      it.y = Math.max(PAD, Math.min(stageH - it.h - PAD, it.y));
+    };
+
+    for (let iter = 0; iter < 42; iter++) {
+      let movedAny = false;
+
+      // 1. Separate overlapping label cards (snap cleanly with GAP spacing)
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i];
+          const b = items[j];
+          const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) + GAP;
+          const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) + GAP;
+          if (ox > 0 && oy > 0) {
+            movedAny = true;
+            if (oy <= ox * 1.45) {
+              // Stack vertically: keep lower label near its dot, lift upper label cleanly above it
+              const aAbove = (a.y + a.h / 2) <= (b.y + b.h / 2);
+              const top = aAbove ? a : b;
+              const bot = aAbove ? b : a;
+              const roomUp = top.y - PAD;
+              if (roomUp >= oy) {
+                top.y -= oy * 0.85;
+                bot.y += oy * 0.15;
+              } else {
+                top.y -= oy * 0.35;
+                bot.y += oy * 0.65;
+              }
+              // Gently align horizontally if their anchors are close
+              if (Math.abs(top.ax - bot.ax) < 28) {
+                const targetCx = (top.ax + bot.ax) / 2;
+                top.x += (targetCx - top.w / 2 - top.x) * 0.15;
+                bot.x += (targetCx - bot.w / 2 - bot.x) * 0.15;
+              }
+            } else {
+              // Push horizontally
+              const aLeft = (a.x + a.w / 2) <= (b.x + b.w / 2);
+              const left = aLeft ? a : b;
+              const right = aLeft ? b : a;
+              left.x -= ox * 0.5;
+              right.x += ox * 0.5;
+            }
+            clampBox(a);
+            clampBox(b);
+          }
+        }
+      }
+
+      // 2. Keep label cards clear of all pin anchor dots
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        for (let k = 0; k < items.length; k++) {
+          const dot = items[k];
+          const ox = Math.min(it.x + it.w, dot.ax + DOT_R) - Math.max(it.x, dot.ax - DOT_R);
+          const oy = Math.min(it.y + it.h, dot.ay + DOT_R) - Math.max(it.y, dot.ay - DOT_R);
+          if (ox > 0 && oy > 0) {
+            movedAny = true;
+            if ((it.y + it.h / 2) <= dot.ay + 2 && (it.y - oy) >= PAD) {
+              it.y -= oy + 1;
+            } else {
+              it.y += oy + 1;
+            }
+            clampBox(it);
+          }
+        }
+      }
+
+      if (!movedAny) break;
+    }
+
+    // Apply resolved label positions and draw SVG leader lines
+    const lines = [];
+    items.forEach(it => {
+      if (it.card) {
+        it.card.style.left = `${(it.x - it.ax).toFixed(1)}px`;
+        it.card.style.top = `${(it.y - it.ay).toFixed(1)}px`;
+        it.card.style.bottom = 'auto';
+        it.card.style.transform = 'none';
+      }
+      const lx = Math.max(it.x + 8, Math.min(it.x + it.w - 8, it.ax));
+      const ly = Math.max(it.y, Math.min(it.y + it.h, it.ay));
+      const cls = `map-leader-line${it.isOn ? ' is-on' : ''}${it.selected ? ' selected' : ''}`;
+      lines.push(
+        `<line class="${cls}" data-address="${esc(it.addr)}" x1="${it.ax.toFixed(1)}" y1="${it.ay.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" />`
+      );
+    });
+
+    if (svg) {
+      svg.setAttribute('viewBox', `0 0 ${stageW} ${stageH}`);
+      svg.innerHTML = plates.join('') + lines.join('');
+    }
+  }
+
   function renderAreaMap() {
     const area = getActiveArea();
+    const editMode = !!route.mapEdit;
+    const compact = isMapCompact();
+    const zoom = [100, 125, 150, 200].includes(route.mapZoom) ? route.mapZoom : 100;
+
+    if (!editMode && placingAddress) setPlacingDevice(null);
+
+    const viewEl = document.getElementById('view-area-map');
+    viewEl.classList.toggle('map-edit-mode', editMode);
+
+    const editBtn = document.getElementById('btn-map-edit');
+    editBtn.textContent = editMode ? 'Done Editing' : 'Edit Layout';
+    editBtn.classList.toggle('btn-primary', editMode);
+
+    const labelsBtn = document.getElementById('btn-map-labels');
+    labelsBtn.textContent = compact ? 'Pins Only' : 'Labels On';
+    labelsBtn.title = compact ? 'Showing compact pin dots — click to show all labels' : 'Showing pin labels — click for compact pin dots';
+
+    document.getElementById('btn-zoom-reset').textContent = `${zoom}%`;
+    document.getElementById('btn-zoom-out').disabled = zoom <= 100;
+    document.getElementById('btn-zoom-in').disabled = zoom >= 200;
+
     const tabsEl = document.getElementById('area-tabs');
     tabsEl.innerHTML = state.areas.map(a =>
       `<button class="area-pill${area && a.id === area.id ? ' active' : ''}" data-area-id="${esc(a.id)}">${esc(a.name)}</button>`
@@ -1269,97 +1716,192 @@
       });
     }
 
+    const stageWrap = document.querySelector('#view-area-map .map-stage-wrap');
     const stage = document.getElementById('map-stage');
-    stage.querySelectorAll('.map-pin, img.area-img').forEach(el => el.remove());
+    stage.classList.toggle('edit-mode', editMode);
+    stage.classList.toggle('pins-compact', compact);
+    stageWrap.classList.toggle('zoomed', zoom > 100);
+    stage.style.width = `${zoom}%`;
+    stage.style.maxWidth = `${Math.round(1120 * (zoom / 100))}px`;
+
+    stage.querySelectorAll('.map-pin, img.area-img, svg.map-leaders').forEach(el => el.remove());
 
     const hint = document.getElementById('map-empty-hint');
+    const emptyEditBtn = document.getElementById('btn-empty-edit');
+    if (emptyEditBtn) emptyEditBtn.style.display = editMode ? 'none' : '';
     if (area && area.imageUrl) {
+      stage.classList.add('has-image');
       const img = document.createElement('img');
       img.className = 'area-img';
+      img.onload = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          stage.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+          requestAnimationFrame(layoutMapLabels);
+        }
+      };
       img.src = area.imageUrl;
+      if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        stage.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      }
       stage.prepend(img);
       hint.style.display = 'none';
     } else {
+      stage.classList.remove('has-image');
+      stage.style.aspectRatio = '16 / 10';
       hint.style.display = placedOnArea.length ? 'none' : 'flex';
     }
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const leaderSvg = document.createElementNS(svgNS, 'svg');
+    leaderSvg.setAttribute('class', 'map-leaders');
+    stage.appendChild(leaderSvg);
 
     placedOnArea.forEach(d => {
       const pin = document.createElement('div');
       const isOn = typeof d.level === 'number' && d.level > 0;
-      pin.className = `map-pin${route.device === d.address ? ' selected' : ''}${isOn ? ' is-on' : ''}`;
+      const edgeClasses = [
+        d.y < 14 ? 'pin-below' : '',
+        d.x < 10 ? 'pin-left' : (d.x > 90 ? 'pin-right' : '')
+      ].filter(Boolean).join(' ');
+      pin.className = `map-pin${route.device === d.address ? ' selected' : ''}${isOn ? ' is-on' : ''}${edgeClasses ? ' ' + edgeClasses : ''}`;
       pin.dataset.address = d.address;
       pin.style.left = `${d.x}%`;
       pin.style.top = `${d.y}%`;
+      const levelTip = typeof d.level === 'number' ? ` (${d.level}%)` : '';
+      pin.title = `${formatFullDeviceName(d)}${levelTip}`;
       const stateTag = typeof d.level === 'number'
         ? (d.level > 0 ? `<span class="badge badge-yellow" style="padding:0 4px; font-size:10px;">${d.level}%</span>` : '')
         : '';
-      pin.innerHTML = `<span class="${statusDotClass(d)}"></span><span class="map-pin-label">${esc(d.name || d.address)}</span>${stateTag}${d.role === 'remote' ? '<span class="badge badge-purple" style="padding:0 4px; font-size:10px;" title="Remote (no load)">R</span>' : ''}`;
+      pin.innerHTML =
+        `<span class="map-pin-anchor ${pinStatusClass(d)}"></span>` +
+        `<span class="map-pin-stem"></span>` +
+        `<span class="map-pin-card">` +
+          `<span class="${statusDotClass(d)}"></span>` +
+          `<span class="map-pin-label">${esc(d.name || d.address)}</span>` +
+          `${stateTag}` +
+          `${d.role === 'remote' ? '<span class="badge badge-purple" style="padding:0 4px; font-size:10px;" title="Remote (no load)">R</span>' : ''}` +
+        `</span>`;
 
-      // Smooth pointer drag to reposition on area map (or drag outside map to unplace)
-      let dragging = false, moved = false, startX = 0, startY = 0;
-      const sidebarEl = document.querySelector('#view-area-map .sidebar');
-      const isOutsideStage = (e, rect) => (
-        e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom
-      );
-      const clearDragState = () => {
-        dragging = false;
-        pin.style.cursor = 'grab';
-        pin.classList.remove('dragging-out');
-        if (sidebarEl) sidebarEl.classList.remove('drop-remove');
-      };
-      pin.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
-        dragging = true; moved = false;
-        startX = e.clientX; startY = e.clientY;
-        pin.setPointerCapture(e.pointerId);
-        pin.style.cursor = 'grabbing';
+      // Highlight matching SVG leader line on hover
+      pin.addEventListener('mouseenter', () => {
+        const line = leaderSvg.querySelector(`.map-leader-line[data-address="${d.address}"]`);
+        if (line) line.classList.add('hover');
       });
-      pin.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) moved = true;
-        if (!moved) return;
-        const rect = stage.getBoundingClientRect();
-        const outside = isOutsideStage(e, rect);
-        pin.classList.toggle('dragging-out', outside);
-        if (sidebarEl) sidebarEl.classList.toggle('drop-remove', outside);
-        const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
-        const y = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
-        pin.style.left = `${x.toFixed(2)}%`;
-        pin.style.top = `${y.toFixed(2)}%`;
+      pin.addEventListener('mouseleave', () => {
+        const line = leaderSvg.querySelector(`.map-leader-line[data-address="${d.address}"]`);
+        if (line) line.classList.remove('hover');
       });
-      pin.addEventListener('pointercancel', clearDragState);
-      pin.addEventListener('pointerup', async (e) => {
-        if (!dragging) return;
-        const rect = stage.getBoundingClientRect();
-        const outside = moved && isOutsideStage(e, rect);
-        clearDragState();
-        if (outside) {
-          state.devices[d.address].areaId = null;
-          state.devices[d.address].x = null;
-          state.devices[d.address].y = null;
-          await apiFetch(`${API}/devices/${encodeURIComponent(d.address)}`, {
-            method: 'PUT',
-            body: JSON.stringify({ areaId: null, x: null, y: null })
-          });
-          toast(`Removed ${d.name || d.address} from area map`);
-          renderAreaMap();
-        } else if (moved) {
-          const x = Number(Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2));
-          const y = Number(Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2));
-          state.devices[d.address].x = x;
-          state.devices[d.address].y = y;
-          await apiFetch(`${API}/devices/${encodeURIComponent(d.address)}`, {
-            method: 'PUT',
-            body: JSON.stringify({ areaId: area.id, x, y })
-          });
-          toast(`Saved position for ${d.name || d.address}`);
-        } else {
+
+      if (editMode) {
+        // Edit mode: smooth pointer drag to reposition (or drag outside map to unplace)
+        let dragging = false, moved = false, startX = 0, startY = 0;
+        let startPinX = d.x, startPinY = d.y, draggedFromDot = false;
+        const sidebarEl = document.querySelector('#view-area-map .sidebar');
+        const isOutsideStage = (e, rect) => (
+          e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom
+        );
+        const computeCoords = (e, rect) => {
+          let rawX, rawY;
+          if (draggedFromDot) {
+            rawX = Math.max(1.5, Math.min(98.5, ((e.clientX - rect.left) / rect.width) * 100));
+            rawY = Math.max(1.5, Math.min(98.5, ((e.clientY - rect.top) / rect.height) * 100));
+          } else {
+            const dxPct = ((e.clientX - startX) / rect.width) * 100;
+            const dyPct = ((e.clientY - startY) / rect.height) * 100;
+            rawX = Math.max(1.5, Math.min(98.5, startPinX + dxPct));
+            rawY = Math.max(1.5, Math.min(98.5, startPinY + dyPct));
+          }
+          return snapPinToGang(rawX, rawY, d.address, stage, rect, e.altKey);
+        };
+        const clearSnapHighlights = () => {
+          stage.querySelectorAll('.map-pin.snapping').forEach(el => el.classList.remove('snapping'));
+        };
+        const clearDragState = () => {
+          dragging = false;
+          pin.style.cursor = 'grab';
+          pin.classList.remove('dragging-out');
+          clearSnapHighlights();
+          if (sidebarEl) sidebarEl.classList.remove('drop-remove');
+        };
+        pin.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          dragging = true; moved = false;
+          startX = e.clientX; startY = e.clientY;
+          startPinX = parseFloat(pin.style.left) || d.x;
+          startPinY = parseFloat(pin.style.top) || d.y;
+          draggedFromDot = !!e.target.closest('.map-pin-anchor');
+          pin.setPointerCapture(e.pointerId);
+          pin.style.cursor = 'grabbing';
+        });
+        pin.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) moved = true;
+          if (!moved) return;
+          const rect = stage.getBoundingClientRect();
+          const outside = isOutsideStage(e, rect);
+          pin.classList.toggle('dragging-out', outside);
+          if (sidebarEl) sidebarEl.classList.toggle('drop-remove', outside);
+          const { x, y, snapped, clusterAddrs } = computeCoords(e, rect);
+          clearSnapHighlights();
+          if (snapped && !outside) {
+            pin.classList.add('snapping');
+            clusterAddrs.forEach(addr => {
+              const peer = stage.querySelector(`.map-pin[data-address="${addr}"]`);
+              if (peer) peer.classList.add('snapping');
+            });
+          }
+          pin.style.left = `${x.toFixed(2)}%`;
+          pin.style.top = `${y.toFixed(2)}%`;
+          pin.classList.toggle('pin-below', y < 14);
+          pin.classList.toggle('pin-left', x < 10);
+          pin.classList.toggle('pin-right', x > 90);
+          layoutMapLabels();
+        });
+        pin.addEventListener('pointercancel', clearDragState);
+        pin.addEventListener('pointerup', async (e) => {
+          if (!dragging) return;
+          const rect = stage.getBoundingClientRect();
+          const outside = moved && isOutsideStage(e, rect);
+          const res = moved && !outside ? computeCoords(e, rect) : null;
+          clearDragState();
+          if (outside) {
+            state.devices[d.address].areaId = null;
+            state.devices[d.address].x = null;
+            state.devices[d.address].y = null;
+            await apiFetch(`${API}/devices/${encodeURIComponent(d.address)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ areaId: null, x: null, y: null })
+            });
+            toast(`Removed ${d.name || d.address} from area map`);
+            renderAreaMap();
+          } else if (moved && res) {
+            const x = Number(res.x.toFixed(2));
+            const y = Number(res.y.toFixed(2));
+            state.devices[d.address].x = x;
+            state.devices[d.address].y = y;
+            await apiFetch(`${API}/devices/${encodeURIComponent(d.address)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ areaId: area.id, x, y })
+            });
+            toast(res.snapped
+              ? `Snapped ${d.name || d.address} into ${res.clusterAddrs.length + 1}-gang box`
+              : `Saved position for ${d.name || d.address}`);
+          } else {
+            syncUrl({ device: d.address });
+          }
+        });
+      } else {
+        // View mode: locked pins, tap/click opens device drawer with no accidental drag
+        pin.addEventListener('click', (e) => {
+          e.stopPropagation();
           syncUrl({ device: d.address });
-        }
-      });
+        });
+      }
 
       stage.appendChild(pin);
     });
+
+    requestAnimationFrame(layoutMapLabels);
   }
 
   function renderDevicesTable() {
@@ -1474,11 +2016,13 @@
                 : '<span class="badge badge-gray" style="min-width:44px; text-align:center;">0%</span>')
           : '<span class="badge badge-gray" style="min-width:44px; text-align:center;">N/A</span>';
 
+        const ctrlScene = hasOnOff ? getPrimaryControlledScene(d.address) : null;
+        const scAttr = ctrlScene ? ` data-ctrl-scene="${ctrlScene.group}" data-ctrl-scene-name="${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)}" title="Triggers Scene: ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)} (Group ${ctrlScene.group})"` : '';
         const quickCtrlHtml = hasOnOff
           ? `<div style="display:inline-flex; align-items:center; gap:5px;">
                ${levelBadge}
-               <button class="btn btn-sm ${isOn ? 'btn-primary' : ''}" data-cmd="on" data-addr="${esc(d.address)}">On</button>
-               <button class="btn btn-sm ${hasLevel && !isOn ? 'btn-primary' : ''}" data-cmd="off" data-addr="${esc(d.address)}">Off</button>
+               <button class="btn btn-sm ${isOn ? 'btn-primary' : ''}" data-cmd="on" data-addr="${esc(d.address)}"${scAttr}>On</button>
+               <button class="btn btn-sm ${hasLevel && !isOn ? 'btn-primary' : ''}" data-cmd="off" data-addr="${esc(d.address)}"${scAttr}>Off</button>
              </div>`
           : (d.batteryLow === true
               ? '<span class="badge badge-red">Battery Low</span>'
@@ -1537,7 +2081,13 @@
     }
 
     tbody.querySelectorAll('[data-open-dev]').forEach(a => a.onclick = (e) => { e.preventDefault(); syncUrl({ device: a.dataset.openDev }); });
-    tbody.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => sendDeviceCommand(b.dataset.addr, b.dataset.cmd, undefined, b));
+    tbody.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => {
+      if (b.dataset.ctrlScene && (b.dataset.cmd === 'on' || b.dataset.cmd === 'off')) {
+        sendControlledSceneCommand(Number(b.dataset.ctrlScene), b.dataset.ctrlSceneName, { status: b.dataset.cmd }, b);
+      } else {
+        sendDeviceCommand(b.dataset.addr, b.dataset.cmd, undefined, b);
+      }
+    });
     tbody.querySelectorAll('[data-sync]').forEach(b => b.onclick = () => syncDevice(b.dataset.sync, b));
   }
 
@@ -2749,6 +3299,8 @@
         const sliderVal = hasLevel ? dev.level : 0;
         const isDualOutlet = !!(caps.controls && caps.controls.dualOutlet);
         const hasSensorIn = !!(caps.controls && caps.controls.sensorInput);
+        const ctrlScene = !isDualOutlet ? getPrimaryControlledScene(dev.address) : null;
+        const ctrlMode = ctrlScene ? (deviceControlMode.get(dev.address) || 'scene') : 'local';
         const stateBadge = !hasLevel
           ? '<span class="badge badge-gray">Unknown</span>'
           : isOn
@@ -2767,6 +3319,15 @@
           <span>Control &nbsp;${stateBadge}${sensorBadge}</span>
           <button id="d-refresh-state" class="btn btn-sm" style="text-transform:none; letter-spacing:0; font-weight:500;">↻ Refresh</button>
         </div>
+        ${ctrlScene ? `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px; font-size:11.5px;">
+            <div style="display:inline-flex; gap:4px;">
+              <button id="d-mode-scene" class="btn btn-sm ${ctrlMode === 'scene' ? 'btn-primary' : ''}" style="padding:2px 8px; font-size:11px;" title="Control via ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)} (Group ${ctrlScene.group}) — mimics physical paddle press">Scene: ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)}</button>
+              <button id="d-mode-local" class="btn btn-sm ${ctrlMode === 'local' ? 'btn-primary' : ''}" style="padding:2px 8px; font-size:11px;" title="Control only this switch's local load">Local</button>
+            </div>
+            <a href="#" data-open-scene="${ctrlScene.group}" style="font-size:11px; color:var(--nr-blue); text-decoration:none;">Open Scene</a>
+          </div>
+        ` : ''}
         ${isDualOutlet ? `
           <div style="display:flex; flex-direction:column; gap:6px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -3045,12 +3606,25 @@
       maintBtn.onclick = () => openMaintenanceModal(dev.address);
     }
     if (hasOnOff) {
+      const ctrlScene = !caps.controls?.dualOutlet ? getPrimaryControlledScene(dev.address) : null;
+      const useSceneMode = !!(ctrlScene && (deviceControlMode.get(dev.address) || 'scene') === 'scene');
+      const modeSceneBtn = document.getElementById('d-mode-scene');
+      const modeLocalBtn = document.getElementById('d-mode-local');
+      if (modeSceneBtn) modeSceneBtn.onclick = () => { deviceControlMode.set(dev.address, 'scene'); renderDrawer(true); };
+      if (modeLocalBtn) modeLocalBtn.onclick = () => { deviceControlMode.set(dev.address, 'local'); renderDrawer(true); };
+
       document.getElementById('d-refresh-state').onclick = (e) => queryDeviceStatus(dev.address, e.currentTarget);
       if (caps.controls?.dualOutlet) {
         document.getElementById('d-out-top-on').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-top-on', undefined, e.currentTarget);
         document.getElementById('d-out-top-off').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-top-off', undefined, e.currentTarget);
         document.getElementById('d-out-bot-on').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-bottom-on', undefined, e.currentTarget);
         document.getElementById('d-out-bot-off').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-bottom-off', undefined, e.currentTarget);
+      } else if (useSceneMode) {
+        const scName = ctrlScene.scene.name || `Scene ${ctrlScene.group}`;
+        document.getElementById('d-on').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'on' }, e.currentTarget);
+        document.getElementById('d-off').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'off' }, e.currentTarget);
+        document.getElementById('d-fast-on').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'on', fast: true }, e.currentTarget);
+        document.getElementById('d-fast-off').onclick = (e) => sendControlledSceneCommand(ctrlScene.group, scName, { status: 'off', fast: true }, e.currentTarget);
       } else {
         document.getElementById('d-on').onclick = (e) => sendDeviceCommand(dev.address, 'on', undefined, e.currentTarget);
         document.getElementById('d-off').onclick = (e) => sendDeviceCommand(dev.address, 'off', undefined, e.currentTarget);
@@ -3059,11 +3633,17 @@
       }
     }
     if (isDimmer && !caps.controls?.dualOutlet) {
+      const ctrlScene = getPrimaryControlledScene(dev.address);
+      const useSceneMode = !!(ctrlScene && (deviceControlMode.get(dev.address) || 'scene') === 'scene' && ctrlScene.scene.allowDiscreteBrightness !== false);
       const slider = document.getElementById('d-dim');
       slider.oninput = () => document.getElementById('d-dim-val').textContent = `${slider.value}%`;
       document.getElementById('d-dim-go').onclick = (e) => {
         const val = Number(slider.value);
-        sendDeviceCommand(dev.address, val === 0 ? 'off' : 'dim', val, e.currentTarget);
+        if (useSceneMode) {
+          sendControlledSceneCommand(ctrlScene.group, ctrlScene.scene.name || `Scene ${ctrlScene.group}`, { level: val }, e.currentTarget);
+        } else {
+          sendDeviceCommand(dev.address, val === 0 ? 'off' : 'dim', val, e.currentTarget);
+        }
       };
       const dimDown = document.getElementById('d-dim-down');
       const dimUp = document.getElementById('d-dim-up');
@@ -3477,6 +4057,37 @@
     } catch (err) { toast(`Status read failed: ${err.message}`); }
   }
 
+  const deviceControlMode = new Map();
+
+  function getPrimaryControlledScene(address) {
+    const upper = String(address || '').toUpperCase();
+    for (const sc of Object.values(state.scenes || {})) {
+      if (isHiddenScene(sc) || !Array.isArray(sc.members)) continue;
+      const isBtn1Ctrl = sc.members.some(m =>
+        String(m.address || '').toUpperCase() === upper &&
+        (m.role === 'controller' || m.role === 'both') &&
+        (!m.button || Number(m.button) === 1)
+      );
+      if (isBtn1Ctrl) return { group: Number(sc.group), scene: sc };
+    }
+    return null;
+  }
+
+  async function sendControlledSceneCommand(group, sceneName, payload, btn) {
+    const actionLabel = payload.level !== undefined
+      ? `${payload.level}%`
+      : `${payload.fast ? 'FAST ' : ''}${(payload.status || 'on').toUpperCase()}`;
+    try {
+      await withBusy(btn, null, `Sending ${sceneName || `Scene ${group}`} ${actionLabel}...`, async () => {
+        await apiFetch(`${API}/scenes/${encodeURIComponent(group)}/command`, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        toast(`Sent ${actionLabel} to ${sceneName || `Scene ${group}`}`);
+      });
+    } catch (err) { toast(`Scene command failed: ${err.message}`); }
+  }
+
   async function sendDeviceCommand(addr, command, level, btn) {
     try {
       await withBusy(btn, null, `Sending ${command}${level ? ' ' + level + '%' : ''} to ${addr}...`, async () => {
@@ -3562,41 +4173,88 @@
     } catch (err) { toast(`Exit failed: ${err.message}`); }
   };
 
-  // Area Map Drag & Drop from Sidebar + Tap-to-Place for Mobile/Touch
+  // Area Map Controls: Edit Mode, Labels Toggle, Zoom, Drag & Drop + Tap-to-Place
+  const MAP_ZOOM_STEPS = [100, 125, 150, 200];
+  document.getElementById('btn-map-edit').onclick = () => {
+    if (route.mapEdit) setPlacingDevice(null);
+    syncUrl({ mapEdit: !route.mapEdit });
+  };
+  document.getElementById('btn-empty-edit').onclick = () => syncUrl({ mapEdit: true });
+  document.getElementById('btn-map-labels').onclick = () => {
+    const next = isMapCompact() ? 'show' : 'hide';
+    syncUrl({ mapLabels: next }, true);
+  };
+  document.getElementById('btn-zoom-in').onclick = () => {
+    const idx = MAP_ZOOM_STEPS.indexOf(route.mapZoom);
+    const next = MAP_ZOOM_STEPS[Math.min(MAP_ZOOM_STEPS.length - 1, idx === -1 ? 1 : idx + 1)];
+    syncUrl({ mapZoom: next }, true);
+  };
+  document.getElementById('btn-zoom-out').onclick = () => {
+    const idx = MAP_ZOOM_STEPS.indexOf(route.mapZoom);
+    const next = MAP_ZOOM_STEPS[Math.max(0, idx === -1 ? 0 : idx - 1)];
+    syncUrl({ mapZoom: next }, true);
+  };
+  document.getElementById('btn-zoom-reset').onclick = () => syncUrl({ mapZoom: 100 }, true);
+
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (route.tab !== 'area-map') return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (route.mapLabels === 'auto') renderAreaMap();
+      else layoutMapLabels();
+    }, 100);
+  });
+
   const stage = document.getElementById('map-stage');
   document.getElementById('btn-cancel-place').onclick = () => setPlacingDevice(null);
   stage.addEventListener('click', async (e) => {
-    if (!placingAddress) return;
+    if (!route.mapEdit || !placingAddress) return;
     if (e.target.closest('.map-pin')) return;
     const area = getActiveArea();
     if (!area) return;
     const rect = stage.getBoundingClientRect();
-    const x = Number(Math.max(3, Math.min(97, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2));
-    const y = Number(Math.max(3, Math.min(97, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2));
+    const rawX = Math.max(1.5, Math.min(98.5, ((e.clientX - rect.left) / rect.width) * 100));
+    const rawY = Math.max(1.5, Math.min(98.5, ((e.clientY - rect.top) / rect.height) * 100));
     const addr = placingAddress;
+    const snapped = snapPinToGang(rawX, rawY, addr, stage, rect, e.altKey);
+    const x = Number(snapped.x.toFixed(2));
+    const y = Number(snapped.y.toFixed(2));
     setPlacingDevice(null);
     await apiFetch(`${API}/devices/${encodeURIComponent(addr)}`, {
       method: 'PUT',
       body: JSON.stringify({ areaId: area.id, x, y })
     });
-    toast(`Placed ${state.devices[addr]?.name || addr} on ${area.name}`);
+    toast(snapped.snapped
+      ? `Placed ${state.devices[addr]?.name || addr} in ${snapped.clusterAddrs.length + 1}-gang box`
+      : `Placed ${state.devices[addr]?.name || addr} on ${area.name}`);
   });
-  stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('drag-over'); });
+  stage.addEventListener('dragover', (e) => {
+    if (!route.mapEdit) return;
+    e.preventDefault();
+    stage.classList.add('drag-over');
+  });
   stage.addEventListener('dragleave', () => stage.classList.remove('drag-over'));
   stage.addEventListener('drop', async (e) => {
+    if (!route.mapEdit) return;
     e.preventDefault();
     stage.classList.remove('drag-over');
     const addr = e.dataTransfer.getData('text/plain');
     const area = getActiveArea();
     if (!addr || !area) return;
     const rect = stage.getBoundingClientRect();
-    const x = Number(Math.max(3, Math.min(97, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2));
-    const y = Number(Math.max(3, Math.min(97, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2));
+    const rawX = Math.max(1.5, Math.min(98.5, ((e.clientX - rect.left) / rect.width) * 100));
+    const rawY = Math.max(1.5, Math.min(98.5, ((e.clientY - rect.top) / rect.height) * 100));
+    const snapped = snapPinToGang(rawX, rawY, addr, stage, rect, e.altKey);
+    const x = Number(snapped.x.toFixed(2));
+    const y = Number(snapped.y.toFixed(2));
     await apiFetch(`${API}/devices/${encodeURIComponent(addr)}`, {
       method: 'PUT',
       body: JSON.stringify({ areaId: area.id, x, y })
     });
-    toast(`Placed ${state.devices[addr]?.name || addr} on ${area.name}`);
+    toast(snapped.snapped
+      ? `Placed ${state.devices[addr]?.name || addr} in ${snapped.clusterAddrs.length + 1}-gang box`
+      : `Placed ${state.devices[addr]?.name || addr} on ${area.name}`);
   });
 
   // Area plan image upload
