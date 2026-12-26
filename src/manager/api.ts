@@ -1824,16 +1824,515 @@ export function registerManagerRoutes(RED: Red): void {
 		}
 	});
 
-	// Export full backup JSON (portable format for backup/restore & ISY/Polisy converters)
+	// Helper: adapt a link's onLevel / rampRate / button when moving between different device hardware types
+	function adaptLinkForTargetCaps(
+		link: { group: number; isController: boolean; onLevelPct: number; rampRate: number; data3: number },
+		srcCaps: ReturnType<typeof getDeviceCapabilities>,
+		dstCaps: ReturnType<typeof getDeviceCapabilities>,
+		assumptions: Set<string>,
+		warnings: string[],
+		label: string
+	): { skip?: boolean; group: number; isController: boolean; onLevelPct: number; rampRate: number; data3: number } {
+		let { group, isController, onLevelPct, rampRate, data3 } = link;
+
+		// Keypad -> non-Keypad: secondary button links (btn > 1 or controller group > 1) cannot map to a single-button switch
+		if (srcCaps.controls.keypad && !dstCaps.controls.keypad) {
+			if ((!isController && data3 > 1) || (isController && group > 1)) {
+				warnings.push(`Skipped secondary keypad button link (${label}, G${group}/Btn ${data3}) — target ${dstCaps.label} has no secondary buttons.`);
+				return { skip: true, group, isController, onLevelPct, rampRate, data3 };
+			}
+		}
+
+		// Non-Keypad -> Keypad: ensure primary load links explicitly target Button 1
+		if (!srcCaps.controls.keypad && dstCaps.controls.keypad) {
+			if (data3 === 0 || data3 > 1) {
+				data3 = 1;
+				assumptions.add(`Mapped primary load links to Button 1 on ${dstCaps.label}.`);
+			}
+		}
+
+		// Dimmer -> On/Off Switch: collapse partial dim levels (>0%) to 100% and instant ramp (31)
+		if (srcCaps.controls.dimmable && !dstCaps.controls.dimmable && !isController) {
+			const clamped = onLevelPct > 0 ? 100 : 0;
+			if (clamped !== onLevelPct || rampRate !== 31) {
+				onLevelPct = clamped;
+				rampRate = 31;
+				assumptions.add(`Converted dim levels/ramp rates to On/Off (100% / instant) for ${dstCaps.label}.`);
+			}
+		}
+
+		// On/Off Switch -> Dimmer: non-zero on-level defaults to 100% with fast ramp (31)
+		if (!srcCaps.controls.dimmable && dstCaps.controls.dimmable && !isController) {
+			onLevelPct = onLevelPct > 0 ? 100 : 0;
+			if (rampRate === 0) rampRate = 31;
+			assumptions.add(`Set responder level to 100% (0.1s ramp) when upgrading On/Off switch to ${dstCaps.label}.`);
+		}
+
+		return { group, isController, onLevelPct, rampRate, data3 };
+	}
+
+	function extractNormalizedLinks(rawLinks: any[] | undefined): Array<{ group: number; device: string; isController: boolean; onLevelPct: number; rampRate: number; data3: number }> {
+		const out: Array<{ group: number; device: string; isController: boolean; onLevelPct: number; rampRate: number; data3: number }> = [];
+		const seen = new Set<string>();
+		for (const l of (rawLinks || [])) {
+			if (l?.Type && !l.Type.active) continue;
+			const peer = (l?.deviceAddress || (Array.isArray(l?.device) ? Utilities.toAddressString(l.device) : l?.device) || '').toUpperCase();
+			if (!peer || peer === '00.00.00' || !Utilities.validateAddress(peer)) continue;
+			const isController = l?.Type ? Boolean(l.Type.control) : Boolean(l?.isController);
+			const group = Number(l?.group ?? 1);
+			const onLevelPct = typeof l?.onLevelPct === 'number'
+				? l.onLevelPct
+				: (typeof l?.onLevel === 'number' ? Math.round((l.onLevel / 255) * 100) : 100);
+			const rampRate = typeof l?.rampRate === 'number' ? l.rampRate : 31;
+			const data3 = typeof l?.data3 === 'number' ? l.data3 : 1;
+			const key = `${peer}:${group}:${isController ? 1 : 0}:${data3}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({ group, device: peer, isController, onLevelPct, rampRate, data3 });
+		}
+		return out;
+	}
+
+	// Replace a failed device (oldAddr -> newAddr): migrate PLM links, device EEPROM links, peer EEPROMs, scenes, metadata, and compatible settings
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/replace', jsonBody, async (req: Request, res: Response) => {
+		const oldAddr = req.params.address.toUpperCase();
+		const newAddr = (req.body?.newAddress || '').trim().toUpperCase();
+		const clearOldFromPlm = req.body?.clearOldFromPlm !== false;
+		const keepOldRecord = !!req.body?.keepOldRecord;
+
+		if (!Utilities.validateAddress(newAddr)) {
+			res.status(400).json({ ok: false, error: 'Invalid replacement Insteon address (expected AA.BB.CC)' });
+			return;
+		}
+		if (newAddr === oldAddr) {
+			res.status(400).json({ ok: false, error: 'Replacement address must be different from the current device address' });
+			return;
+		}
+		const oldDev = store.getState().devices[oldAddr];
+		if (!oldDev) {
+			res.status(404).json({ ok: false, error: `Device ${oldAddr} not found` });
+			return;
+		}
+
+		try {
+			const report = await runPlmJob(`Replacing ${oldAddr} with ${newAddr}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+				const oldBytes = Utilities.toAddressArray(oldAddr) as Byte[];
+				const newBytes = Utilities.toAddressArray(newAddr) as Byte[];
+				const assumptions = new Set<string>();
+				const warnings: string[] = [];
+				const peersUpdated: string[] = [];
+				const peersFailed: Array<{ address: string; error: string }> = [];
+				let linksWrittenToNew = 0;
+				let settingsTransferred = 0;
+
+				// 1. Ensure new device is linked to PLM and identified
+				const currentPlmLinks = await plm.syncLinks();
+				const newHasPlmLink = currentPlmLinks.some((l: any) => Utilities.toAddressString(l.device).toUpperCase() === newAddr && l.group === 1);
+				if (!newHasPlmLink) {
+					try {
+						await plm.linkDevice(newBytes);
+						await new Promise(r => setTimeout(r, 1500));
+					} catch (e: any) {
+						warnings.push(`Remote link to ${newAddr} failed (${e?.message || 'error'}) — attempting direct EEPROM writes anyway.`);
+					}
+				}
+
+				let newCat = oldDev.cat;
+				let newSubcat = oldDev.subcat;
+				let newFw = oldDev.firmware;
+				let newFull: any = undefined;
+				try {
+					const raw: any = await plm.queryDeviceInfo(newBytes, 6000);
+					newFull = PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+					newCat = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
+					newSubcat = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
+					newFw = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
+				} catch {
+					warnings.push(`Could not query model info from ${newAddr}; assuming same hardware profile as ${oldAddr}.`);
+				}
+
+				const oldCaps = getDeviceCapabilities(oldDev.cat, oldDev.subcat, oldDev.description || oldDev.model);
+				const newCaps = getDeviceCapabilities(newCat, newSubcat, newFull?.description || newFull?.name);
+				const catByte = newCat ? (parseInt(newCat, 16) as Byte) : (0x01 as Byte);
+				const subcatByte = newSubcat ? (parseInt(newSubcat, 16) as Byte) : (0x00 as Byte);
+				const fwByte = newFw ? (parseInt(newFw, 16) as Byte) : (0x00 as Byte);
+
+				// 2. Write PLM links for newAddr matching all PLM links oldAddr had
+				const oldPlmLinks = currentPlmLinks.filter((l: any) => Utilities.toAddressString(l.device).toUpperCase() === oldAddr);
+				for (const l of oldPlmLinks) {
+					const isCtrl = Number(l.type) === AllLinkRecordType.Controller;
+					const op = isCtrl ? AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd : AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd;
+					const recType = isCtrl ? AllLinkRecordType.Controller : AllLinkRecordType.Responder;
+					await plm.manageAllLinkRecord(newBytes, Number(l.group) as Byte, op, recType, [catByte, subcatByte, fwByte]);
+				}
+				// Ensure Group 1 Controller & Responder links exist on PLM
+				await plm.manageAllLinkRecord(newBytes, 0x01 as Byte, AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd, AllLinkRecordType.Controller, [catByte, subcatByte, fwByte]);
+				await plm.manageAllLinkRecord(newBytes, 0x01 as Byte, AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd, AllLinkRecordType.Responder, [catByte, subcatByte, fwByte]);
+
+				// 3. Write adapted device EEPROM links from oldDev.links onto newAddr
+				const oldLinks = extractNormalizedLinks(oldDev.links);
+				for (const l of oldLinks) {
+					const adapted = adaptLinkForTargetCaps(l, oldCaps, newCaps, assumptions, warnings, `${l.device}`);
+					if (adapted.skip) continue;
+					try {
+						await writeDeviceLink(plm, newAddr, l.device, adapted.group, adapted.isController, adapted.onLevelPct, adapted.rampRate, adapted.data3);
+						linksWrittenToNew++;
+					} catch (e: any) {
+						warnings.push(`Failed writing link ${l.device} G${adapted.group} to ${newAddr}: ${e?.message || 'error'}`);
+					}
+				}
+				// Ensure PLM Group 1 links on newAddr even if oldDev had no cached links
+				if (oldLinks.length === 0) {
+					await writeDeviceLink(plm, newAddr, plmAddr, 1, false, 100, 31, 1);
+					await writeDeviceLink(plm, newAddr, plmAddr, 1, true, 100, 31, 1);
+					linksWrittenToNew += 2;
+				}
+
+				// 4. Update all linked peer devices' EEPROMs (oldAddr -> newAddr)
+				const peerSet = new Set<string>();
+				for (const l of oldLinks) {
+					if (l.device !== plmAddr && l.device !== oldAddr && l.device !== newAddr) peerSet.add(l.device);
+				}
+				for (const [pAddr, pDev] of Object.entries(store.getState().devices)) {
+					if (pAddr === oldAddr || pAddr === newAddr || pAddr === plmAddr || pDev?.cat === '0x03') continue;
+					if ((pDev.links || []).some((l: any) => l.Type?.active && (l.deviceAddress || '').toUpperCase() === oldAddr)) {
+						peerSet.add(pAddr);
+					}
+				}
+
+				for (const peerAddr of peerSet) {
+					if (!store.getState().devices[peerAddr] || store.getState().devices[peerAddr]?.cat === '0x03') continue;
+					try {
+						const peerBytes = Utilities.toAddressArray(peerAddr) as Byte[];
+						const peerInst: any = await plm.getDeviceInstance(peerBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+						const peerLinks: any[] = await peerInst.syncLinks() ?? [];
+						const matching = peerLinks.filter(l => l.Type?.active && Utilities.toAddressString(l.device).toUpperCase() === oldAddr);
+						for (const rec of matching) {
+							await peerInst.modifyDatabase(rec.address, {
+								group: rec.group as Byte,
+								device: newBytes,
+								onLevel: rec.onLevel as Byte,
+								rampRate: rec.rampRate as Byte,
+								...(rec.data3 !== undefined ? { data3: rec.data3 as Byte } : {}),
+								Type: {
+									active: true,
+									control: rec.Type.control ? AllLinkRecordType.Controller : AllLinkRecordType.Responder,
+									highWater: false
+								}
+							});
+						}
+						if (matching.length > 0) {
+							await syncDeviceEepromUnlocked(RED, peerAddr);
+							peersUpdated.push(peerAddr);
+						}
+					} catch (e: any) {
+						peersFailed.push({ address: peerAddr, error: e?.message || 'Unreachable / timed out' });
+					}
+				}
+
+				// 5. Transfer compatible operating flags & extended settings
+				try {
+					const newInst: any = await plm.getDeviceInstance(newBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+					const toApply: Record<string, any> = {};
+					for (const k of newCaps.operatingFlags) {
+						if (oldDev.config && oldDev.config[k] !== undefined) toApply[k] = oldDev.config[k];
+					}
+					for (const k of newCaps.extendedProperties) {
+						if (oldDev.extendedConfig && oldDev.extendedConfig[k] !== undefined) toApply[k] = oldDev.extendedConfig[k];
+					}
+					if (Object.keys(toApply).length > 0) {
+						await applyDeviceSettingsOnHardware(newInst, toApply);
+						settingsTransferred = Object.keys(toApply).length;
+					}
+				} catch (e: any) {
+					warnings.push(`Settings transfer warning: ${e?.message || 'failed'}`);
+				}
+
+				// 6. Clean oldAddr from PLM EEPROM if requested
+				if (clearOldFromPlm) {
+					for (const l of oldPlmLinks) {
+						try { await plm.deleteLink(oldBytes, l.group, l.type); } catch {}
+					}
+				}
+
+				// 7. Transfer metadata & update scenes in persistent store
+				store.upsertDevice(newAddr, {
+					name: oldDev.name === oldAddr ? newAddr : oldDev.name,
+					areaName: oldDev.areaName,
+					room: oldDev.room,
+					role: oldDev.role,
+					areaId: oldDev.areaId ?? null,
+					x: oldDev.x ?? null,
+					y: oldDev.y ?? null,
+					notes: oldDev.notes,
+					...(newCaps.controls.keypad && oldDev.keypadMode ? { keypadMode: oldDev.keypadMode } : {}),
+					...(newFull ? { model: newFull.name, description: newFull.description, deviceClass: newFull.class } : {}),
+					...(newCat ? { cat: newCat } : {}),
+					...(newSubcat ? { subcat: newSubcat } : {}),
+					...(newFw ? { firmware: newFw } : {})
+				});
+
+				let scenesUpdated = 0;
+				for (const sc of Object.values(store.getState().scenes || {})) {
+					if (sc.kind === 'keypad-backlight' && (sc.keypadAddress || '').toUpperCase() === oldAddr) {
+						if (newCaps.controls.keypad) {
+							store.upsertScene(sc.group, sc.name, (sc.members || []).map(m => ({ ...m, address: newAddr })), { keypadAddress: newAddr });
+							scenesUpdated++;
+						} else {
+							store.deleteScene(sc.group);
+							warnings.push(`Removed keypad backlight scene Group ${sc.group} because ${newCaps.label} is not a keypad.`);
+						}
+						continue;
+					}
+					const members = sc.members || [];
+					if (members.some(m => m.address.toUpperCase() === oldAddr)) {
+						const updatedMembers = members
+							.map(m => {
+								if (m.address.toUpperCase() !== oldAddr) return m;
+								if (!newCaps.controls.keypad && (m.button || 1) > 1) return null;
+								const lvl = (!newCaps.controls.dimmable && (m.onLevel ?? 100) > 0) ? 100 : (m.onLevel ?? 100);
+								return { ...m, address: newAddr, onLevel: lvl, ...(!newCaps.controls.keypad ? { button: undefined } : {}) };
+							})
+							.filter(Boolean) as SceneMember[];
+						store.upsertScene(sc.group, sc.name, updatedMembers);
+						scenesUpdated++;
+					}
+				}
+
+				if (!keepOldRecord) {
+					store.deleteDevice(oldAddr);
+				}
+
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				const updatedNew = await syncDeviceEepromUnlocked(RED, newAddr);
+
+				return {
+					ok: true,
+					oldAddress: oldAddr,
+					newAddress: newAddr,
+					linksWrittenToNew,
+					peersUpdated,
+					peersFailed,
+					scenesUpdated,
+					settingsTransferred,
+					assumptions: [...assumptions],
+					warnings,
+					device: enrichDevice(updatedNew)
+				};
+			});
+
+			broadcastEvent('state-updated', { reason: 'device-replaced', oldAddr, newAddr });
+			res.json(report);
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Device replacement failed' });
+		}
+	});
+
+	// Swap two existing managed devices (addrA <-> addrB): swaps roles, links, peer links, scenes, metadata, and compatible settings
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/swap', jsonBody, async (req: Request, res: Response) => {
+		const addrA = req.params.address.toUpperCase();
+		const addrB = (req.body?.targetAddress || '').trim().toUpperCase();
+
+		if (!Utilities.validateAddress(addrB) || addrB === addrA) {
+			res.status(400).json({ ok: false, error: 'Select a valid second managed device to swap with' });
+			return;
+		}
+		const devA = store.getState().devices[addrA];
+		const devB = store.getState().devices[addrB];
+		if (!devA || !devB) {
+			res.status(404).json({ ok: false, error: 'Both devices must exist in Insteon Manager to swap' });
+			return;
+		}
+
+		try {
+			const report = await runPlmJob(`Swapping ${addrA} <-> ${addrB}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+				const bytesA = Utilities.toAddressArray(addrA) as Byte[];
+				const bytesB = Utilities.toAddressArray(addrB) as Byte[];
+				const capsA = getDeviceCapabilities(devA.cat, devA.subcat, devA.description || devA.model);
+				const capsB = getDeviceCapabilities(devB.cat, devB.subcat, devB.description || devB.model);
+				const assumptions = new Set<string>();
+				const warnings: string[] = [];
+				const peersUpdated: string[] = [];
+				const peersFailed: Array<{ address: string; error: string }> = [];
+
+				// 1. Read fresh links from both devices before mutating
+				const instA: any = await plm.getDeviceInstance(bytesA, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const instB: any = await plm.getDeviceInstance(bytesB, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const rawLinksA: any[] = await instA.syncLinks() ?? [];
+				const rawLinksB: any[] = await instB.syncLinks() ?? [];
+				const linksA = extractNormalizedLinks(rawLinksA);
+				const linksB = extractNormalizedLinks(rawLinksB);
+
+				// 2. Swap references in third-party peer devices (single pass per peer: A->B and B->A)
+				const thirdPartyPeers = new Set<string>();
+				for (const l of [...linksA, ...linksB]) {
+					if (l.device !== plmAddr && l.device !== addrA && l.device !== addrB) thirdPartyPeers.add(l.device);
+				}
+				for (const [pAddr, pDev] of Object.entries(store.getState().devices)) {
+					if (pAddr === addrA || pAddr === addrB || pAddr === plmAddr || pDev?.cat === '0x03') continue;
+					if ((pDev.links || []).some((l: any) => l.Type?.active && [addrA, addrB].includes((l.deviceAddress || '').toUpperCase()))) {
+						thirdPartyPeers.add(pAddr);
+					}
+				}
+
+				for (const peerAddr of thirdPartyPeers) {
+					if (!store.getState().devices[peerAddr] || store.getState().devices[peerAddr]?.cat === '0x03') continue;
+					try {
+						const peerBytes = Utilities.toAddressArray(peerAddr) as Byte[];
+						const peerInst: any = await plm.getDeviceInstance(peerBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+						const peerLinks: any[] = await peerInst.syncLinks() ?? [];
+						let changed = false;
+						for (const rec of peerLinks) {
+							if (!rec.Type?.active) continue;
+							const target = Utilities.toAddressString(rec.device).toUpperCase();
+							if (target !== addrA && target !== addrB) continue;
+							const nextBytes = target === addrA ? bytesB : bytesA;
+							await peerInst.modifyDatabase(rec.address, {
+								group: rec.group as Byte,
+								device: nextBytes,
+								onLevel: rec.onLevel as Byte,
+								rampRate: rec.rampRate as Byte,
+								...(rec.data3 !== undefined ? { data3: rec.data3 as Byte } : {}),
+								Type: {
+									active: true,
+									control: rec.Type.control ? AllLinkRecordType.Controller : AllLinkRecordType.Responder,
+									highWater: false
+								}
+							});
+							changed = true;
+						}
+						if (changed) {
+							await syncDeviceEepromUnlocked(RED, peerAddr);
+							peersUpdated.push(peerAddr);
+						}
+					} catch (e: any) {
+						peersFailed.push({ address: peerAddr, error: e?.message || 'Unreachable / timed out' });
+					}
+				}
+
+				// 3. Helper to replace non-PLM/scene links on a device with the other device's adapted links
+				const rewriteDeviceWithOtherLinks = async (
+					targetAddr: string,
+					targetInst: any,
+					targetExistingRaw: any[],
+					targetCaps: ReturnType<typeof getDeviceCapabilities>,
+					sourceAddr: string,
+					sourceLinks: ReturnType<typeof extractNormalizedLinks>,
+					sourceCaps: ReturnType<typeof getDeviceCapabilities>
+				) => {
+					// Clear existing active non-Group-1-PLM records first
+					for (const rec of targetExistingRaw) {
+						if (!rec.Type?.active || !Array.isArray(rec.address)) continue;
+						const peer = Utilities.toAddressString(rec.device).toUpperCase();
+						if (peer === plmAddr && rec.group === 1) continue;
+						await targetInst.clearDatabaseRecord(rec.address, false);
+					}
+					// Write adapted source links (remapping self-references sourceAddr <-> targetAddr)
+					for (const l of sourceLinks) {
+						const remappedPeer = l.device === targetAddr ? sourceAddr : l.device;
+						if (remappedPeer === plmAddr && l.group === 1) continue;
+						const adapted = adaptLinkForTargetCaps(l, sourceCaps, targetCaps, assumptions, warnings, `${targetAddr}<-${remappedPeer}`);
+						if (adapted.skip) continue;
+						await writeDeviceLink(plm, targetAddr, remappedPeer, adapted.group, adapted.isController, adapted.onLevelPct, adapted.rampRate, adapted.data3);
+					}
+				};
+
+				await rewriteDeviceWithOtherLinks(addrA, instA, rawLinksA, capsA, addrB, linksB, capsB);
+				await rewriteDeviceWithOtherLinks(addrB, instB, rawLinksB, capsB, addrA, linksA, capsA);
+
+				// 4. Swap PLM scene links (group >= 2)
+				const plmLinks = await plm.syncLinks();
+				const sceneLinksA = plmLinks.filter((l: any) => l.group >= 2 && Utilities.toAddressString(l.device).toUpperCase() === addrA);
+				const sceneLinksB = plmLinks.filter((l: any) => l.group >= 2 && Utilities.toAddressString(l.device).toUpperCase() === addrB);
+				for (const l of [...sceneLinksA, ...sceneLinksB]) {
+					try { await plm.deleteLink(l.device, l.group, l.type); } catch {}
+				}
+				const catA = devA.cat ? (parseInt(devA.cat, 16) as Byte) : (0x01 as Byte);
+				const subA = devA.subcat ? (parseInt(devA.subcat, 16) as Byte) : (0x00 as Byte);
+				const fwA = devA.firmware ? (parseInt(devA.firmware, 16) as Byte) : (0x00 as Byte);
+				const catB = devB.cat ? (parseInt(devB.cat, 16) as Byte) : (0x01 as Byte);
+				const subB = devB.subcat ? (parseInt(devB.subcat, 16) as Byte) : (0x00 as Byte);
+				const fwB = devB.firmware ? (parseInt(devB.firmware, 16) as Byte) : (0x00 as Byte);
+
+				for (const l of sceneLinksB) {
+					const isCtrl = Number(l.type) === AllLinkRecordType.Controller;
+					await plm.manageAllLinkRecord(bytesA, l.group, isCtrl ? AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd : AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd, isCtrl ? AllLinkRecordType.Controller : AllLinkRecordType.Responder, [catA, subA, fwA]);
+				}
+				for (const l of sceneLinksA) {
+					const isCtrl = Number(l.type) === AllLinkRecordType.Controller;
+					await plm.manageAllLinkRecord(bytesB, l.group, isCtrl ? AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd : AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd, isCtrl ? AllLinkRecordType.Controller : AllLinkRecordType.Responder, [catB, subB, fwB]);
+				}
+
+				// 5. Swap metadata & scene memberships in store
+				const metaA = { name: devA.name, areaName: devA.areaName, room: devA.room, role: devA.role, areaId: devA.areaId ?? null, x: devA.x ?? null, y: devA.y ?? null, notes: devA.notes };
+				const metaB = { name: devB.name, areaName: devB.areaName, room: devB.room, role: devB.role, areaId: devB.areaId ?? null, x: devB.x ?? null, y: devB.y ?? null, notes: devB.notes };
+				store.upsertDevice(addrA, metaB);
+				store.upsertDevice(addrB, metaA);
+
+				let scenesUpdated = 0;
+				for (const sc of Object.values(store.getState().scenes || {})) {
+					const members = sc.members || [];
+					if (!members.some(m => [addrA, addrB].includes(m.address.toUpperCase()))) continue;
+					const swapped = members.map(m => {
+						const u = m.address.toUpperCase();
+						if (u === addrA) return { ...m, address: addrB };
+						if (u === addrB) return { ...m, address: addrA };
+						return m;
+					});
+					const extra: any = {};
+					if (sc.keypadAddress?.toUpperCase() === addrA) extra.keypadAddress = addrB;
+					else if (sc.keypadAddress?.toUpperCase() === addrB) extra.keypadAddress = addrA;
+					store.upsertScene(sc.group, sc.name, swapped, extra);
+					scenesUpdated++;
+				}
+
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				await syncDeviceEepromUnlocked(RED, addrA);
+				await syncDeviceEepromUnlocked(RED, addrB);
+
+				return {
+					ok: true,
+					addrA,
+					addrB,
+					peersUpdated,
+					peersFailed,
+					scenesUpdated,
+					assumptions: [...assumptions],
+					warnings
+				};
+			});
+
+			broadcastEvent('state-updated', { reason: 'devices-swapped', addrA, addrB });
+			res.json(report);
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Device swap failed' });
+		}
+	});
+
+	// Export full backup JSON (includes PLM links AND every device's full link table & settings for complete restore)
 	RED.httpAdmin.get('/insteon-manager/api/backup/export', (_req: Request, res: Response) => {
 		const state = store.getState();
 		const plmAddr = (activeModemNode?.plm?.info?.id && activeModemNode.plm.info.id.some((b: number) => b !== 0))
 			? Utilities.toAddressString(activeModemNode.plm.info.id)
 			: (state.plm?.address || 'UNKNOWN');
 
+		const deviceLinks: Record<string, Array<{ group: number; device: string; isController: boolean; onLevelPct: number; rampRate: number; data3: number }>> = {};
+		for (const [addr, dev] of Object.entries(state.devices || {})) {
+			const normalized = extractNormalizedLinks(dev.links);
+			if (normalized.length > 0) {
+				deviceLinks[addr] = normalized;
+			}
+		}
+
 		const backup = {
 			format: 'insteon-manager-backup',
-			version: 1,
+			version: 2,
 			exportedAt: new Date().toISOString(),
 			sourcePlm: {
 				address: plmAddr,
@@ -1842,7 +2341,8 @@ export function registerManagerRoutes(RED: Red): void {
 			areas: state.areas || [],
 			devices: state.devices || {},
 			scenes: state.scenes || {},
-			plmLinks: state.plm?.links || []
+			plmLinks: state.plm?.links || [],
+			deviceLinks
 		};
 
 		const dateTag = new Date().toISOString().slice(0, 10);
@@ -1905,7 +2405,10 @@ export function registerManagerRoutes(RED: Red): void {
 						...(dev.cat ? { cat: dev.cat } : {}),
 						...(dev.subcat ? { subcat: dev.subcat } : {}),
 						...(dev.firmware ? { firmware: dev.firmware } : {}),
-						...(dev.deviceClass ? { deviceClass: dev.deviceClass } : {})
+						...(dev.deviceClass ? { deviceClass: dev.deviceClass } : {}),
+						...(dev.config ? { config: dev.config } : {}),
+						...(dev.extendedConfig ? { extendedConfig: dev.extendedConfig } : {}),
+						...(Array.isArray(dev.links) && dev.links.length > 0 ? { links: dev.links } : {})
 					});
 					report.metadataRestored.devices++;
 				}
@@ -1949,7 +2452,7 @@ export function registerManagerRoutes(RED: Red): void {
 								const catByte = devMeta?.cat ? (parseInt(devMeta.cat, 16) as Byte) : (0x01 as Byte);
 								const subcatByte = devMeta?.subcat ? (parseInt(devMeta.subcat, 16) as Byte) : (0x00 as Byte);
 								const fwByte = devMeta?.firmware ? (parseInt(devMeta.firmware, 16) as Byte) : (0x00 as Byte);
-								const isCtrl = l.type === 1 || l.type === AllLinkRecordType.Controller;
+								const isCtrl = Number(l.type) === AllLinkRecordType.Controller;
 								const op = isCtrl
 									? AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd
 									: AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd;
@@ -2019,7 +2522,29 @@ export function registerManagerRoutes(RED: Red): void {
 									}
 								}
 
-								// Also ensure every backup PLM link for this device has its counterpart in the device EEPROM
+								// Also restore every link from the device's backed-up link table (remapping oldPlmAddr -> newPlmAddr)
+								const backedUpDevLinks = Array.isArray(backup.deviceLinks?.[devAddr])
+									? backup.deviceLinks[devAddr]
+									: extractNormalizedLinks(backup.devices?.[devAddr]?.links);
+
+								if (backedUpDevLinks.length > 0) {
+									for (const l of backedUpDevLinks) {
+										const targetPeer = (oldPlmAddr && l.device.toUpperCase() === oldPlmAddr) ? newPlmAddr : l.device.toUpperCase();
+										await writeDeviceLink(
+											plm,
+											devAddr,
+											targetPeer,
+											Number(l.group),
+											Boolean(l.isController),
+											typeof l.onLevelPct === 'number' ? l.onLevelPct : 100,
+											typeof l.rampRate === 'number' ? l.rampRate : 31,
+											typeof l.data3 === 'number' ? l.data3 : 1
+										);
+									}
+									updatedAny = true;
+								}
+
+								// Fallback: ensure every backup PLM link for this device has its counterpart in the device EEPROM
 								const expectedForDev = plmLinks.filter(l => String(l.device || '').toUpperCase() === devAddr);
 								if (!updatedAny && expectedForDev.length > 0) {
 									for (const l of expectedForDev) {

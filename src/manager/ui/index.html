@@ -600,6 +600,55 @@
   </div>
 </div>
 
+<!-- DEVICE MAINTENANCE MODAL (RESTORE / REPLACE / SWAP) -->
+<div id="maintenance-modal" class="modal-backdrop">
+  <div class="modal" style="width:520px; max-height:88vh; overflow-y:auto;">
+    <div id="maint-title" style="font-weight:600; font-size:15px;">Device Maintenance</div>
+    <div style="display:flex; gap:6px;">
+      <button type="button" class="btn btn-sm" data-maint-tab="restore">Restore</button>
+      <button type="button" class="btn btn-sm" data-maint-tab="replace">Replace Failed Device</button>
+      <button type="button" class="btn btn-sm" data-maint-tab="swap">Swap Two Devices</button>
+    </div>
+
+    <div id="maint-pane-restore" style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;">
+      <div style="color:var(--muted);">
+        Rewrites this device's PLM links, all managed scene links, and cached operating settings back to its EEPROM. Use after a factory reset or corrupted link table.
+      </div>
+    </div>
+
+    <div id="maint-pane-replace" style="display:none; flex-direction:column; gap:10px; font-size:12.5px;">
+      <div style="color:var(--muted);">
+        Replaces a failed device with a new physical Insteon device. Links are written to the new device (adapting dim/ramp/keypad buttons automatically when hardware types differ), all linked peer devices and scenes are updated to the new address, and metadata is transferred.
+      </div>
+      <div class="field">
+        <label>Replacement Device Address</label>
+        <input id="maint-replace-addr" type="text" placeholder="AA.BB.CC">
+      </div>
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+        <input id="maint-replace-clear-plm" type="checkbox" checked>
+        <span>Remove old device's links from PLM EEPROM</span>
+      </label>
+    </div>
+
+    <div id="maint-pane-swap" style="display:none; flex-direction:column; gap:10px; font-size:12.5px;">
+      <div style="color:var(--muted);">
+        Swaps two existing managed devices in-place (e.g. moving a KeypadLinc to another room and putting a SwitchLinc Dimmer in its place). Swaps their names, locations, scene memberships, peer links, and adapted device EEPROM links.
+      </div>
+      <div class="field">
+        <label>Swap With Device</label>
+        <select id="maint-swap-target"></select>
+      </div>
+    </div>
+
+    <div id="maint-result" style="display:none; background:#f8fafc; border:1px solid var(--border); border-radius:4px; padding:10px; font-size:12px; max-height:220px; overflow-y:auto;"></div>
+    <div id="maint-error" style="color:#c62828; font-size:12px; display:none;"></div>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button id="btn-cancel-maint" class="btn">Close</button>
+      <button id="btn-run-maint" class="btn btn-primary">Run Restore</button>
+    </div>
+  </div>
+</div>
+
 <!-- ADD DEVICE MODAL -->
 <div id="add-modal" class="modal-backdrop">
   <div class="modal">
@@ -943,10 +992,10 @@
   }
 
   async function withBusy(btn, busyLabel, bannerMsg, fn) {
-    const origHtml = btn ? btn.innerHTML : null;
+    const origHtml = btn && busyLabel ? btn.innerHTML : null;
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `<span class="spinner"></span> ${esc(busyLabel)}`;
+      if (busyLabel) btn.innerHTML = `<span class="spinner"></span> ${esc(busyLabel)}`;
     }
     startActivity(bannerMsg);
     try {
@@ -955,7 +1004,7 @@
       stopActivity();
       if (btn) {
         btn.disabled = false;
-        btn.innerHTML = origHtml;
+        if (origHtml !== null) btn.innerHTML = origHtml;
       }
     }
   }
@@ -1384,30 +1433,108 @@
     }
 
     const tbody = document.getElementById('devices-tbody');
-    tbody.innerHTML = list.map(d => {
-      const statusBadge = d.unlinked
-        ? '<span class="badge badge-yellow" title="Device responded with i2cs NAK 0xFF (not linked to this PLM) — link via Set button">Not Linked</span>'
-        : d.online === true
-          ? '<span class="badge badge-green">Online</span>'
-          : d.online === false
-            ? '<span class="badge badge-red">No Response</span>'
-            : '<span class="badge badge-gray">Cached</span>';
-      return `
-        <tr>
-          <td>${statusBadge}</td>
-          <td><a href="#" data-open-dev="${esc(d.address)}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">${esc(formatFullDeviceName(d))}</a>${roleBadgeHtml(d)}</td>
-          <td><code>${esc(d.address)}</code></td>
-          <td>${esc(d.description || d.model || '—')}</td>
-          <td style="white-space:nowrap;">
-            <button class="btn btn-sm" data-cmd="on" data-addr="${esc(d.address)}">On</button>
-            <button class="btn btn-sm" data-cmd="off" data-addr="${esc(d.address)}">Off</button>
-          </td>
-          <td style="white-space:nowrap;">
-            <button class="btn btn-sm" data-sync="${esc(d.address)}">Sync</button>
-          </td>
-        </tr>
-      `;
-    }).join('') || `<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:24px;">No devices match your filter.</td></tr>`;
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:24px;">No devices match your filter.</td></tr>`;
+    } else {
+      const byArea = new Map();
+      for (const d of list) {
+        const aKey = (getDeviceAreaLabel(d) || '').trim() || 'Unassigned';
+        const rKey = (d.room || '').trim() || 'No Room';
+        if (!byArea.has(aKey)) byArea.set(aKey, new Map());
+        const roomMap = byArea.get(aKey);
+        if (!roomMap.has(rKey)) roomMap.set(rKey, []);
+        roomMap.get(rKey).push(d);
+      }
+
+      const sortedAreas = [...byArea.keys()].sort((a, b) => {
+        if (a === 'Unassigned') return 1;
+        if (b === 'Unassigned') return -1;
+        return a.localeCompare(b);
+      });
+
+      const renderDeviceRow = (d) => {
+        const statusBadge = d.unlinked
+          ? '<span class="badge badge-yellow" title="Device responded with i2cs NAK 0xFF (not linked to this PLM) — link via Set button">Not Linked</span>'
+          : d.online === true
+            ? '<span class="badge badge-green">Online</span>'
+            : d.online === false
+              ? '<span class="badge badge-red">No Response</span>'
+              : '<span class="badge badge-gray">Cached</span>';
+        const caps = d.capabilities || { controls: { onOff: true, dimmable: false } };
+        const hasOnOff = !caps.controls || caps.controls.onOff !== false;
+        const isDimmer = !!(caps.controls && caps.controls.dimmable);
+        const isBattery = !!(caps.controls && caps.controls.batteryPowered);
+        const hasLevel = typeof d.level === 'number';
+        const isOn = hasLevel && d.level > 0;
+        const levelBadge = isDimmer
+          ? (!hasLevel
+              ? '<span class="badge badge-gray" style="min-width:44px; text-align:center;">—</span>'
+              : isOn
+                ? `<span class="badge badge-yellow" style="min-width:44px; text-align:center;">${d.level}%</span>`
+                : '<span class="badge badge-gray" style="min-width:44px; text-align:center;">0%</span>')
+          : '<span class="badge badge-gray" style="min-width:44px; text-align:center;">N/A</span>';
+
+        const quickCtrlHtml = hasOnOff
+          ? `<div style="display:inline-flex; align-items:center; gap:5px;">
+               ${levelBadge}
+               <button class="btn btn-sm ${isOn ? 'btn-primary' : ''}" data-cmd="on" data-addr="${esc(d.address)}">On</button>
+               <button class="btn btn-sm ${hasLevel && !isOn ? 'btn-primary' : ''}" data-cmd="off" data-addr="${esc(d.address)}">Off</button>
+             </div>`
+          : (d.batteryLow === true
+              ? '<span class="badge badge-red">Battery Low</span>'
+              : d.lastHeartbeat
+                ? '<span class="badge badge-green">Battery OK</span>'
+                : '<span class="badge badge-gray">Sensor</span>');
+
+        return `
+          <tr>
+            <td>${statusBadge}</td>
+            <td><a href="#" data-open-dev="${esc(d.address)}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">${esc(d.name || d.address)}</a>${roleBadgeHtml(d)}</td>
+            <td><code>${esc(d.address)}</code></td>
+            <td>${esc(d.description || d.model || '—')}</td>
+            <td style="white-space:nowrap;">${quickCtrlHtml}</td>
+            <td style="white-space:nowrap;">
+              <button class="btn btn-sm" data-sync="${esc(d.address)}">Sync</button>
+              ${!isBattery ? `<button class="btn btn-sm" data-cmd="beep" data-addr="${esc(d.address)}" title="Send Beep (0x30) to locate switch">Beep</button>` : ''}
+            </td>
+          </tr>
+        `;
+      };
+
+      const rowsHtml = [];
+      for (const areaName of sortedAreas) {
+        const roomMap = byArea.get(areaName);
+        const areaTotal = [...roomMap.values()].reduce((acc, arr) => acc + arr.length, 0);
+        rowsHtml.push(`
+          <tr>
+            <td colspan="6" style="background:#ececec; font-weight:700; font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:#333; padding:6px 12px; border-top:1px solid #d4d4d4;">
+              ${esc(areaName)} <span class="badge badge-gray" style="margin-left:6px; font-size:10px;">${areaTotal}</span>
+            </td>
+          </tr>
+        `);
+
+        const sortedRooms = [...roomMap.keys()].sort((a, b) => {
+          if (a === 'No Room') return 1;
+          if (b === 'No Room') return -1;
+          return a.localeCompare(b);
+        });
+        for (const roomName of sortedRooms) {
+          const devs = roomMap.get(roomName).sort((a, b) => (a.name || a.address).localeCompare(b.name || b.address));
+          const showRoomHeader = !(sortedRooms.length === 1 && roomName === 'No Room');
+          if (showRoomHeader) {
+            rowsHtml.push(`
+              <tr>
+                <td colspan="6" style="background:#f8f8f8; font-weight:600; font-size:12px; color:#555; padding:5px 12px 5px 20px;">
+                  ${esc(roomName)} <span style="color:var(--muted); font-weight:400; font-size:11px;">(${devs.length})</span>
+                </td>
+              </tr>
+            `);
+          }
+          for (const d of devs) rowsHtml.push(renderDeviceRow(d));
+        }
+      }
+      tbody.innerHTML = rowsHtml.join('');
+    }
 
     tbody.querySelectorAll('[data-open-dev]').forEach(a => a.onclick = (e) => { e.preventDefault(); syncUrl({ device: a.dataset.openDev }); });
     tbody.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => sendDeviceCommand(b.dataset.addr, b.dataset.cmd, undefined, b));
@@ -1723,9 +1850,40 @@
     } else if (filteredEntries.length === 0) {
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">No scenes match your filter.</td></tr>`;
     } else {
-      tbody.innerHTML = filteredEntries.map(({ group, sc, displayMembers }) => {
+      const byArea = new Map();
+      for (const entry of filteredEntries) {
+        const aKey = (entry.sc.areaName || '').trim() || 'Unassigned';
+        const rKey = (entry.sc.room || '').trim() || 'No Room';
+        if (!byArea.has(aKey)) byArea.set(aKey, new Map());
+        const roomMap = byArea.get(aKey);
+        if (!roomMap.has(rKey)) roomMap.set(rKey, []);
+        roomMap.get(rKey).push(entry);
+      }
+
+      const sortedAreas = [...byArea.keys()].sort((a, b) => {
+        if (a === 'Unassigned') return 1;
+        if (b === 'Unassigned') return -1;
+        return a.localeCompare(b);
+      });
+
+      const renderSceneRow = ({ group, sc, displayMembers }) => {
         const isBacklight = isHiddenScene(sc);
         const discreteEnabled = !isBacklight && sc.allowDiscreteBrightness !== false;
+        const dimmableCount = displayMembers.filter(m => {
+          const d = state.devices[String(m.address || '').toUpperCase()];
+          return !!(d?.capabilities?.controls?.dimmable) && (!m.button || m.button <= 1);
+        }).length;
+        const isDimmableScene = discreteEnabled && dimmableCount > 0;
+        const hasLevel = typeof sc.level === 'number';
+        const isOn = hasLevel && sc.level > 0;
+        const levelBadge = isDimmableScene
+          ? (!hasLevel
+              ? '<span class="badge badge-gray" style="min-width:44px; text-align:center;">—</span>'
+              : isOn
+                ? `<span class="badge badge-yellow" style="min-width:44px; text-align:center;">${sc.level}%</span>`
+                : '<span class="badge badge-gray" style="min-width:44px; text-align:center;">0%</span>')
+          : '<span class="badge badge-gray" style="min-width:44px; text-align:center;">N/A</span>';
+
         const memberSummary = displayMembers.map(m => {
           const d = state.devices[String(m.address || '').toUpperCase()];
           const label = d ? (d.name && d.name !== d.address ? d.name : d.address) : m.address;
@@ -1735,7 +1893,7 @@
         return `
           <tr>
             <td>
-              <a href="#" data-open-scene="${group}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">${esc(formatFullSceneName(sc))}</a>
+              <a href="#" data-open-scene="${group}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">${esc(sc.name || `Scene ${group}`)}</a>
               ${isBacklight ? ' <span class="badge badge-gray" style="margin-left:4px;">Backlight</span>' : (!discreteEnabled ? ' <span class="badge badge-gray" style="margin-left:4px;">No Discrete Dim</span>' : '')}
             </td>
             <td><code>Group ${group}</code></td>
@@ -1743,8 +1901,11 @@
               <span class="badge badge-gray" style="margin-right:6px;">${displayMembers.length}</span>${memberSummary || '<span style="color:var(--muted);">—</span>'}
             </td>
             <td style="white-space:nowrap;">
-              <button class="btn btn-sm" data-scene-cmd="on" data-group="${group}">On</button>
-              <button class="btn btn-sm" data-scene-cmd="off" data-group="${group}">Off</button>
+              <div style="display:inline-flex; align-items:center; gap:5px;">
+                ${levelBadge}
+                <button class="btn btn-sm ${isOn ? 'btn-primary' : ''}" data-scene-cmd="on" data-group="${group}">On</button>
+                <button class="btn btn-sm ${hasLevel && !isOn ? 'btn-primary' : ''}" data-scene-cmd="off" data-group="${group}">Off</button>
+              </div>
             </td>
             <td style="white-space:nowrap;">
               <button class="btn btn-sm" data-open-scene="${group}">Edit</button>
@@ -1752,7 +1913,41 @@
             </td>
           </tr>
         `;
-      }).join('');
+      };
+
+      const rowsHtml = [];
+      for (const areaName of sortedAreas) {
+        const roomMap = byArea.get(areaName);
+        const areaTotal = [...roomMap.values()].reduce((acc, arr) => acc + arr.length, 0);
+        rowsHtml.push(`
+          <tr>
+            <td colspan="5" style="background:#ececec; font-weight:700; font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:#333; padding:6px 12px; border-top:1px solid #d4d4d4;">
+              ${esc(areaName)} <span class="badge badge-gray" style="margin-left:6px; font-size:10px;">${areaTotal}</span>
+            </td>
+          </tr>
+        `);
+
+        const sortedRooms = [...roomMap.keys()].sort((a, b) => {
+          if (a === 'No Room') return 1;
+          if (b === 'No Room') return -1;
+          return a.localeCompare(b);
+        });
+        for (const roomName of sortedRooms) {
+          const entries = roomMap.get(roomName).sort((a, b) => (a.sc.name || `Scene ${a.group}`).localeCompare(b.sc.name || `Scene ${b.group}`));
+          const showRoomHeader = !(sortedRooms.length === 1 && roomName === 'No Room');
+          if (showRoomHeader) {
+            rowsHtml.push(`
+              <tr>
+                <td colspan="5" style="background:#f8f8f8; font-weight:600; font-size:12px; color:#555; padding:5px 12px 5px 20px;">
+                  ${esc(roomName)} <span style="color:var(--muted); font-weight:400; font-size:11px;">(${entries.length})</span>
+                </td>
+              </tr>
+            `);
+          }
+          for (const entry of entries) rowsHtml.push(renderSceneRow(entry));
+        }
+      }
+      tbody.innerHTML = rowsHtml.join('');
 
       tbody.querySelectorAll('[data-open-scene]').forEach(el => {
         el.onclick = (e) => {
@@ -1772,7 +1967,7 @@
       tbody.querySelectorAll('[data-scene-cmd]').forEach(btn => {
         btn.onclick = async (e) => {
           try {
-            await withBusy(e.currentTarget, 'Sending...', `Sending Scene ${btn.dataset.group} ${btn.dataset.sceneCmd.toUpperCase()}...`, async () => {
+            await withBusy(e.currentTarget, null, `Sending Scene ${btn.dataset.group} ${btn.dataset.sceneCmd.toUpperCase()}...`, async () => {
               await apiFetch(`${API}/scenes/${btn.dataset.group}/command`, {
                 method: 'POST',
                 body: JSON.stringify({ status: btn.dataset.sceneCmd })
@@ -1808,14 +2003,45 @@
       adoptWrap.style.display = 'none';
     } else {
       adoptWrap.style.display = 'block';
-      adoptTbody.innerHTML = discoveredScenes.map((d, idx) => `
-        <tr>
-          <td style="font-weight:500;">${esc(d.suggestedName)}</td>
-          <td style="font-size:12px; color:var(--muted);">${esc(d.sourceLabel)}</td>
-          <td style="font-size:12px;">${d.members.map(m => `${esc(formatDeviceRef(m.address))} <span class="badge ${m.role === 'both' ? 'badge-purple' : 'badge-blue'}">${m.role === 'both' ? '3-Way' : m.role}</span>`).join(', ')}</td>
-          <td style="white-space:nowrap;"><button class="btn btn-sm btn-primary" data-adopt-scene="${idx}">Adopt</button></td>
-        </tr>
-      `).join('');
+      adoptTbody.innerHTML = discoveredScenes.map((d, idx) => {
+        const shortSource = d.kind === 'external-scene'
+          ? `${esc((d.sourceLabel || '').replace(/^External Hub\s+/i, '').replace(/\s*·\s*Group\s+/i, ' · G'))}`
+          : d.kind === '3-way'
+            ? (d.suggestedGroup ? `3-Way · G${d.suggestedGroup}` : '3-Way (G1)')
+            : esc(d.sourceLabel);
+        const memberChips = d.members.map(m => {
+          const addr = String(m.address || '').toUpperCase();
+          const dev = state.devices[addr];
+          const baseName = dev && dev.name && dev.name !== addr ? dev.name : addr;
+          const roomPrefix = dev && dev.room ? `${dev.room}: ` : '';
+          const roleTag = m.role === 'both'
+            ? ' <span class="badge badge-purple" style="font-size:10px; padding:0 4px;">3-Way</span>'
+            : m.role === 'controller'
+              ? ' <span class="badge badge-green" style="font-size:10px; padding:0 4px;">Ctrl</span>'
+              : '';
+          return `<a href="#" data-open-dev="${esc(addr)}" title="${esc(formatDeviceRef(addr))} (${esc(m.role)})" style="display:inline-flex; align-items:center; gap:3px; padding:2px 7px; border-radius:4px; background:var(--panel-2); border:1px solid var(--border-light); color:var(--nr-blue); text-decoration:none; font-size:12px; white-space:nowrap;">${esc(roomPrefix + baseName)}${roleTag}</a>`;
+        }).join('');
+        return `
+          <tr>
+            <td style="font-weight:500; white-space:nowrap;">${esc(d.suggestedName)}</td>
+            <td style="font-size:12px; color:var(--muted); white-space:nowrap;" title="${esc(d.sourceLabel)}"><code>${shortSource}</code></td>
+            <td>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="badge badge-gray" style="flex-shrink:0;">${d.members.length}</span>
+                ${memberChips}
+              </div>
+            </td>
+            <td style="white-space:nowrap; text-align:right;"><button class="btn btn-sm btn-primary" data-adopt-scene="${idx}">Adopt</button></td>
+          </tr>
+        `;
+      }).join('');
+
+      adoptTbody.querySelectorAll('[data-open-dev]').forEach(el => {
+        el.onclick = (e) => {
+          e.preventDefault();
+          syncUrl({ device: el.dataset.openDev });
+        };
+      });
 
       adoptTbody.querySelectorAll('[data-adopt-scene]').forEach(btn => {
         btn.onclick = () => {
@@ -2283,7 +2509,7 @@
     if (!draft.isNew) {
       document.getElementById('sc-on').onclick = async (e) => {
         try {
-          await withBusy(e.currentTarget, 'Sending...', `Sending Scene ${draft.group} ON...`, async () => {
+          await withBusy(e.currentTarget, null, `Sending Scene ${draft.group} ON...`, async () => {
             await apiFetch(`${API}/scenes/${draft.group}/command`, { method: 'POST', body: JSON.stringify({ status: 'on' }) });
             toast(`Scene ${draft.group} ON sent`);
             await loadState();
@@ -2292,7 +2518,7 @@
       };
       document.getElementById('sc-off').onclick = async (e) => {
         try {
-          await withBusy(e.currentTarget, 'Sending...', `Sending Scene ${draft.group} OFF...`, async () => {
+          await withBusy(e.currentTarget, null, `Sending Scene ${draft.group} OFF...`, async () => {
             await apiFetch(`${API}/scenes/${draft.group}/command`, { method: 'POST', body: JSON.stringify({ status: 'off' }) });
             toast(`Scene ${draft.group} OFF sent`);
             await loadState();
@@ -2306,7 +2532,7 @@
         dimGo.onclick = async (e) => {
           const level = Number(dimSlider.value);
           try {
-            await withBusy(e.currentTarget, 'Setting...', `Setting Scene ${draft.group} brightness to ${level}%...`, async () => {
+            await withBusy(e.currentTarget, null, `Setting Scene ${draft.group} brightness to ${level}%...`, async () => {
               const r = await apiFetch(`${API}/scenes/${draft.group}/command`, {
                 method: 'POST',
                 body: JSON.stringify({ level })
@@ -2513,7 +2739,6 @@
         ${dev.unlinked ? '<button id="d-relink" class="btn btn-primary btn-sm">Re-Link to PLM</button>' : ''}
         <button id="d-sync" class="btn btn-sm" title="Identify device, read live state, settings, and link database">Sync</button>
         ${!caps.controls?.batteryPowered ? '<button id="d-beep" class="btn btn-sm" title="Send Insteon Beep (0x30) to locate switch">Beep</button>' : ''}
-        <button id="d-restore" class="btn btn-sm" title="Rewrite PLM link, scene links, and cached settings to this device">Restore Device</button>
         ${dev.areaId ? '<button id="d-unplace" class="btn btn-sm">Remove from Map</button>' : ''}
         <button id="d-delete" class="btn btn-sm btn-danger">Remove Device</button>
       </div>
@@ -2788,6 +3013,11 @@
             })()
         }
       </div>
+
+      <div style="padding-top:8px; border-top:1px solid var(--border-light);">
+        <div class="section-title">Maintenance</div>
+        <button id="d-open-maint" class="btn btn-sm" title="Restore EEPROM, replace a failed switch, or swap two devices">Restore / Replace / Swap Device…</button>
+      </div>
     `;
 
     const relinkBtn = document.getElementById('d-relink');
@@ -2810,20 +3040,9 @@
     if (beepBtn) {
       beepBtn.onclick = (e) => sendDeviceCommand(dev.address, 'beep', undefined, e.currentTarget);
     }
-    const restoreBtn = document.getElementById('d-restore');
-    if (restoreBtn) {
-      restoreBtn.onclick = async (e) => {
-        if (!confirm(`Restore ${dev.name || dev.address} (${dev.address})?\n\nThis rewrites its PLM link, all managed scene links, and cached operating settings to the device EEPROM.`)) return;
-        try {
-          await withBusy(e.currentTarget, 'Restoring...', `Restoring links & settings to ${dev.address}...`, async () => {
-            const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/restore`, { method: 'POST' });
-            const errNote = r.errors?.length ? ` (${r.errors.length} warning(s))` : '';
-            toast(`Restored ${dev.name || dev.address}: ${r.linksWritten} link(s), ${r.settingsWritten} setting(s)${errNote}`);
-            await loadState();
-            renderDrawer(true);
-          });
-        } catch (err) { toast(`Restore failed: ${err.message}`); }
-      };
+    const maintBtn = document.getElementById('d-open-maint');
+    if (maintBtn) {
+      maintBtn.onclick = () => openMaintenanceModal(dev.address);
     }
     if (hasOnOff) {
       document.getElementById('d-refresh-state').onclick = (e) => queryDeviceStatus(dev.address, e.currentTarget);
@@ -2927,7 +3146,7 @@
         const cmd = btn.dataset.kpCmd;
         const label = btn.dataset.kpLabel || `Group ${group}`;
         try {
-          await withBusy(e.currentTarget, 'Sending...', `Turning ${label} backlight ${cmd.toUpperCase()} (Scene ${group})...`, async () => {
+          await withBusy(e.currentTarget, null, `Turning ${label} backlight ${cmd.toUpperCase()} (Scene ${group})...`, async () => {
             await apiFetch(`${API}/scenes/${encodeURIComponent(group)}/command`, {
               method: 'POST',
               body: JSON.stringify({ status: cmd })
@@ -3242,7 +3461,7 @@
 
   async function syncDevice(addr, btn) {
     try {
-      await withBusy(btn, 'Syncing...', `Reading config & EEPROM link database from ${addr}...`, async () => {
+      await withBusy(btn, null, `Reading config & EEPROM link database from ${addr}...`, async () => {
         await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/sync`, { method: 'POST' });
         toast(`Synced and cached ${addr}`);
       });
@@ -3251,7 +3470,7 @@
 
   async function queryDeviceStatus(addr, btn) {
     try {
-      await withBusy(btn, 'Reading...', `Reading live state from ${addr}...`, async () => {
+      await withBusy(btn, null, `Reading live state from ${addr}...`, async () => {
         const res = await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/status`, { method: 'POST' });
         toast(`${addr}: ${res.on ? `ON (${res.level}%)` : 'OFF'}`);
       });
@@ -3260,7 +3479,7 @@
 
   async function sendDeviceCommand(addr, command, level, btn) {
     try {
-      await withBusy(btn, 'Sending...', `Sending ${command}${level ? ' ' + level + '%' : ''} to ${addr}...`, async () => {
+      await withBusy(btn, null, `Sending ${command}${level ? ' ' + level + '%' : ''} to ${addr}...`, async () => {
         await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/command`, {
           method: 'POST',
           body: JSON.stringify({ command, level })
@@ -3489,9 +3708,12 @@
         const devCount = Object.keys(parsed.devices || {}).length;
         const sceneCount = Object.keys(parsed.scenes || {}).length;
         const linkCount = (parsed.plmLinks || []).length;
+        const devLinkTableCount = parsed.deviceLinks
+          ? Object.keys(parsed.deviceLinks).length
+          : Object.values(parsed.devices || {}).filter(d => Array.isArray(d?.links) && d.links.length > 0).length;
 
         document.getElementById('restore-summary').innerHTML =
-          `<strong>Backup loaded:</strong> ${devCount} devices · ${sceneCount} scenes · ${linkCount} PLM links<br>` +
+          `<strong>Backup loaded:</strong> ${devCount} devices (${devLinkTableCount} with link tables) · ${sceneCount} scenes · ${linkCount} PLM links<br>` +
           `Source PLM: <code>${esc(srcPlm)}</code> → Active PLM: <code>${esc(curPlm)}</code>`;
 
         const diffEl = document.getElementById('restore-plm-diff');
@@ -3547,6 +3769,129 @@
         toast('Backup restore finished');
         await loadState();
       });
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+    }
+  };
+
+  // Device Maintenance Modal (Restore / Replace Failed Device / Swap Two Devices)
+  let maintAddr = null;
+  let maintMode = 'restore';
+
+  function setMaintMode(mode) {
+    maintMode = mode;
+    document.querySelectorAll('#maintenance-modal [data-maint-tab]').forEach(b => {
+      b.classList.toggle('btn-primary', b.dataset.maintTab === mode);
+    });
+    document.getElementById('maint-pane-restore').style.display = mode === 'restore' ? 'flex' : 'none';
+    document.getElementById('maint-pane-replace').style.display = mode === 'replace' ? 'flex' : 'none';
+    document.getElementById('maint-pane-swap').style.display = mode === 'swap' ? 'flex' : 'none';
+    document.getElementById('btn-run-maint').textContent =
+      mode === 'restore' ? 'Run Restore' : mode === 'replace' ? 'Replace Device' : 'Swap Devices';
+    document.getElementById('maint-error').style.display = 'none';
+    document.getElementById('maint-result').style.display = 'none';
+  }
+
+  function openMaintenanceModal(address) {
+    maintAddr = address.toUpperCase();
+    const dev = state.devices[maintAddr];
+    document.getElementById('maint-title').textContent = `Device Maintenance — ${dev?.name || maintAddr} (${maintAddr})`;
+    document.getElementById('maint-replace-addr').value = '';
+    document.getElementById('maint-replace-clear-plm').checked = true;
+
+    const swapSel = document.getElementById('maint-swap-target');
+    const others = Object.values(state.devices || {})
+      .filter(d => d.address !== maintAddr && d.cat !== '0x03')
+      .sort((a, b) => formatFullDeviceName(a).localeCompare(formatFullDeviceName(b)));
+    swapSel.innerHTML = others.length
+      ? others.map(d => `<option value="${esc(d.address)}">${esc(formatFullDeviceName(d))} [${esc(d.address)}]</option>`).join('')
+      : `<option value="">No other managed devices available</option>`;
+
+    setMaintMode('restore');
+    document.getElementById('maintenance-modal').classList.add('open');
+  }
+
+  document.querySelectorAll('#maintenance-modal [data-maint-tab]').forEach(b => {
+    b.onclick = () => setMaintMode(b.dataset.maintTab);
+  });
+  document.getElementById('btn-cancel-maint').onclick = () => {
+    document.getElementById('maintenance-modal').classList.remove('open');
+  };
+  document.getElementById('btn-run-maint').onclick = async (e) => {
+    if (!maintAddr) return;
+    const errEl = document.getElementById('maint-error');
+    const resEl = document.getElementById('maint-result');
+    errEl.style.display = 'none';
+    resEl.style.display = 'none';
+    const dev = state.devices[maintAddr];
+
+    try {
+      if (maintMode === 'restore') {
+        if (!confirm(`Restore ${dev?.name || maintAddr} (${maintAddr})?\n\nThis rewrites its PLM link, scene links, and cached settings to its EEPROM.`)) return;
+        await withBusy(e.currentTarget, 'Restoring...', `Restoring EEPROM & links for ${maintAddr}...`, async () => {
+          const r = await apiFetch(`${API}/devices/${encodeURIComponent(maintAddr)}/restore`, { method: 'POST' });
+          resEl.innerHTML =
+            `<strong>Restore complete</strong><br>` +
+            `Links written: ${r.linksWritten} · Settings written: ${r.settingsWritten}` +
+            (r.errors?.length ? `<br><span style="color:#c62828;">Warnings: ${esc(r.errors.join('; '))}</span>` : '');
+          resEl.style.display = 'block';
+          toast(`Restored ${dev?.name || maintAddr}`);
+          await loadState();
+          renderDrawer(true);
+        });
+      } else if (maintMode === 'replace') {
+        const newAddress = document.getElementById('maint-replace-addr').value.trim().toUpperCase();
+        const clearOldFromPlm = document.getElementById('maint-replace-clear-plm').checked;
+        if (!/^[0-9A-F]{2}\.[0-9A-F]{2}\.[0-9A-F]{2}$/.test(newAddress)) {
+          errEl.textContent = 'Enter a valid Insteon address (AA.BB.CC).';
+          errEl.style.display = 'block';
+          return;
+        }
+        if (!confirm(`Replace ${dev?.name || maintAddr} (${maintAddr}) with ${newAddress}?\n\nAll links, peer device EEPROMs, scenes, and metadata will be migrated to ${newAddress}.`)) return;
+        await withBusy(e.currentTarget, 'Replacing...', `Replacing ${maintAddr} with ${newAddress}...`, async () => {
+          const r = await apiFetch(`${API}/devices/${encodeURIComponent(maintAddr)}/replace`, {
+            method: 'POST',
+            body: JSON.stringify({ newAddress, clearOldFromPlm })
+          });
+          resEl.innerHTML =
+            `<strong>Replacement complete (${esc(r.oldAddress)} → ${esc(r.newAddress)})</strong><br>` +
+            `Links written to new device: ${r.linksWrittenToNew} · Settings transferred: ${r.settingsTransferred}<br>` +
+            `Peer devices updated: ${r.peersUpdated?.length || 0} · Scenes updated: ${r.scenesUpdated}` +
+            (r.assumptions?.length ? `<br><span style="color:#b45309;">Adaptations: ${esc(r.assumptions.join(' '))}</span>` : '') +
+            (r.warnings?.length ? `<br><span style="color:#c62828;">Warnings: ${esc(r.warnings.join('; '))}</span>` : '') +
+            (r.peersFailed?.length ? `<br><span style="color:#c62828;">Peers failed: ${r.peersFailed.map(f => `${esc(f.address)} (${esc(f.error)})`).join(', ')}</span>` : '');
+          resEl.style.display = 'block';
+          toast(`Replaced ${maintAddr} with ${newAddress}`);
+          await loadState();
+          syncUrl({ device: newAddress }, true);
+        });
+      } else if (maintMode === 'swap') {
+        const targetAddress = document.getElementById('maint-swap-target').value;
+        if (!targetAddress) {
+          errEl.textContent = 'Select a second device to swap with.';
+          errEl.style.display = 'block';
+          return;
+        }
+        const targetDev = state.devices[targetAddress];
+        if (!confirm(`Swap ${dev?.name || maintAddr} (${maintAddr}) ↔ ${targetDev?.name || targetAddress} (${targetAddress})?\n\nBoth devices' links, peer EEPROMs, scenes, and metadata will be swapped.`)) return;
+        await withBusy(e.currentTarget, 'Swapping...', `Swapping ${maintAddr} ↔ ${targetAddress}...`, async () => {
+          const r = await apiFetch(`${API}/devices/${encodeURIComponent(maintAddr)}/swap`, {
+            method: 'POST',
+            body: JSON.stringify({ targetAddress })
+          });
+          resEl.innerHTML =
+            `<strong>Swap complete (${esc(r.addrA)} ↔ ${esc(r.addrB)})</strong><br>` +
+            `Third-party peers updated: ${r.peersUpdated?.length || 0} · Scenes updated: ${r.scenesUpdated}` +
+            (r.assumptions?.length ? `<br><span style="color:#b45309;">Adaptations: ${esc(r.assumptions.join(' '))}</span>` : '') +
+            (r.warnings?.length ? `<br><span style="color:#c62828;">Warnings: ${esc(r.warnings.join('; '))}</span>` : '') +
+            (r.peersFailed?.length ? `<br><span style="color:#c62828;">Peers failed: ${r.peersFailed.map(f => `${esc(f.address)} (${esc(f.error)})`).join(', ')}</span>` : '');
+          resEl.style.display = 'block';
+          toast(`Swapped ${maintAddr} ↔ ${targetAddress}`);
+          await loadState();
+          renderDrawer(true);
+        });
+      }
     } catch (err) {
       errEl.textContent = err.message;
       errEl.style.display = 'block';
