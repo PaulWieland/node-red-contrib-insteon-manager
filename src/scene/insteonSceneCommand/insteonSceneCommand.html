@@ -8,14 +8,134 @@
 		color: '#2e88c5',
 		align: 'right',
 		defaults: {
-			scene: { value:'', type:'insteon-scene-config' },
+			scene: { value: '', required: true },
+			sceneName: { value: '' },
 			name: { value: '' },
 		},
 		inputs: 1,
 		outputs: 0,
 		icon: 'bridge-dash.png',
-		label: function(){ return this.name || RED.nodes.node(this.scene) !== null ? `${RED.nodes.node(this.scene).name} Out` : 'Scene Out' },
+		label: function(){
+			const sceneNode = this.scene ? RED.nodes.node(this.scene) : null;
+			return this.name || (sceneNode ? `${sceneNode.name} Out` : (this.sceneName ? `${this.sceneName} Out` : (this.scene ? `${this.scene} Out` : 'Scene Out')));
+		},
 		paletteLabel: 'Scene Out',
+		oneditprepare: function(){
+			const node = this;
+			const $sceneSelect = $("#node-input-scene");
+			const $openMgrBtn = $("#node-input-open-manager");
+
+			function updateManagerLink(val) {
+				let group = null;
+				const raw = String(val || '').trim();
+				const m = raw.match(/^group:(\d+)$/i);
+				if (m) {
+					group = m[1];
+				} else if (/^\d+$/.test(raw)) {
+					group = raw;
+				} else if (raw) {
+					const cfg = RED.nodes.node(raw);
+					const g = cfg ? (cfg.group || cfg.scene) : null;
+					if (g) group = String(g);
+				}
+				if (group) {
+					$openMgrBtn.attr('href', `insteon-manager#/scenes?scene=${encodeURIComponent(group)}`).show();
+				} else {
+					$openMgrBtn.hide().removeAttr('href');
+				}
+			}
+
+			function formatSceneLabel(sc) {
+				const parts = [];
+				if (sc.areaName) parts.push(sc.areaName);
+				if (sc.room) parts.push(sc.room);
+				const prefix = parts.length ? `${parts.join(' - ')}: ` : '';
+				return `${prefix}${sc.name || ('Scene ' + sc.group)}`;
+			}
+
+			function populateScenes(mgrScenes) {
+				$sceneSelect.empty().append($('<option>', { value: '', text: '-- Select Insteon Scene --' }));
+
+				const all = Object.values(mgrScenes || {}).filter(sc => sc && Number(sc.group) >= 2);
+				const standard = all
+					.filter(sc => sc.kind !== 'keypad-backlight' && !sc.hidden)
+					.sort((a, b) => formatSceneLabel(a).localeCompare(formatSceneLabel(b)));
+				const backlights = all
+					.filter(sc => sc.kind === 'keypad-backlight' || sc.hidden)
+					.sort((a, b) => formatSceneLabel(a).localeCompare(formatSceneLabel(b)));
+
+				if (standard.length > 0) {
+					const $grp = $('<optgroup>', { label: 'Insteon Manager Scenes' });
+					standard.forEach(sc => {
+						$('<option>', {
+							value: `group:${sc.group}`,
+							text: `${formatSceneLabel(sc)} (Group ${sc.group})`
+						})
+							.attr('data-label', sc.name || `Scene ${sc.group}`)
+							.appendTo($grp);
+					});
+					$grp.appendTo($sceneSelect);
+				}
+
+				if (backlights.length > 0) {
+					const $kpGrp = $('<optgroup>', { label: 'Keypad Backlight / Hidden Scenes' });
+					backlights.forEach(sc => {
+						$('<option>', {
+							value: `group:${sc.group}`,
+							text: `${formatSceneLabel(sc)} (Group ${sc.group})`
+						})
+							.attr('data-label', sc.name || `Scene ${sc.group}`)
+							.appendTo($kpGrp);
+					});
+					$kpGrp.appendTo($sceneSelect);
+				}
+
+				const legacyNodes = [];
+				RED.nodes.eachConfig(c => {
+					if (c.type === 'insteon-scene-config') legacyNodes.push(c);
+				});
+				if (legacyNodes.length > 0) {
+					const $legacyGrp = $('<optgroup>', { label: 'Legacy Scene Config Nodes' });
+					legacyNodes
+						.sort((a, b) => String(a.name || a.group || '').localeCompare(String(b.name || b.group || '')))
+						.forEach(c => {
+							const lbl = c.name || `Scene ${c.group || c.id}`;
+							$('<option>', {
+								value: c.id,
+								text: `${lbl}${c.group ? ` (Group ${c.group})` : ''}`
+							})
+								.attr('data-label', lbl)
+								.appendTo($legacyGrp);
+						});
+					$legacyGrp.appendTo($sceneSelect);
+				}
+
+				if (node.scene) {
+					if ($sceneSelect.find(`option[value="${node.scene}"]`).length === 0) {
+						$('<option>', {
+							value: node.scene,
+							text: node.sceneName ? `${node.sceneName} (${node.scene})` : node.scene
+						})
+							.attr('data-label', node.sceneName || node.scene)
+							.appendTo($sceneSelect);
+					}
+					$sceneSelect.val(node.scene);
+				}
+				updateManagerLink($sceneSelect.val());
+			}
+
+			$sceneSelect.off('change').on('change', function() {
+				updateManagerLink($(this).val());
+			});
+
+			$.getJSON('insteon-manager/api/state')
+				.done(res => populateScenes(res && res.state ? res.state.scenes : {}))
+				.fail(() => populateScenes({}));
+		},
+		oneditsave: function(){
+			const $sel = $("#node-input-scene option:selected");
+			this.sceneName = $sel.attr('data-label') || '';
+		}
 	});
 
 	//#endregion
@@ -23,10 +143,11 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/x-red" data-template-name="insteon-scene-command">
+<script type="text/html" data-template-name="insteon-scene-command">
 	<div class="form-row">
-		<label for="node-input-device">Insteon Scene</label>
-		<input type="text" id="node-input-scene" placeholder="xyz">
+		<label for="node-input-scene">Insteon Scene</label>
+		<select id="node-input-scene" style="width: calc(70% - 42px);"><option value=""></option></select>
+		<a id="node-input-open-manager" class="red-ui-button" target="_blank" rel="noopener" title="Open scene in Insteon Manager" style="margin-left: 4px; display: none;"><i class="fa fa-external-link"></i></a>
 	</div>
 	<div class="form-row">
 		<label for="node-input-name"><i class="icon-tag"></i> Name</label>
@@ -35,7 +156,13 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/x-red" data-help-name="insteon-scene-command">
+<script type="text/html" data-help-name="insteon-scene-command">
 	<h3>Info</h3>
-	<p>Send commands to an insteon scene.</p>
+	<p>Send on/off or discrete brightness commands to an Insteon scene.</p>
+	<h3>Inputs</h3>
+	<ul>
+		<li><code>msg.payload = { status: "on" | "off", fast?: boolean }</code> (with <code>msg.topic = "switch"</code> or omit topic)</li>
+		<li><code>msg.payload = { On: true | false, Brightness?: 0..100 }</code> (HomeKit compatible)</li>
+		<li><code>msg.payload = { level: 0..100 }</code>, <code>msg.level = 0..100</code>, or numeric <code>msg.payload</code> (0..100) to fan out a discrete brightness level to every dimmable scene member (unless disabled on the scene).</li>
+	</ul>
 </script>

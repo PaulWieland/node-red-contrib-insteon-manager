@@ -1,5 +1,5 @@
 /* Importing Libraries and types */
-import { Red, NodeProperties } from 'node-red';
+import { NodeAPI as Red, NodeDef as NodeProperties, NodeMessage, Node } from 'node-red';
 import PLM, {	
 	Byte, Packet, Utilities, AllLinkRecordType, AllLinkRecordOperation, DeviceLinkRecord,
 	
@@ -17,10 +17,16 @@ import PLM, {
 	OpenCloseSensor,
 	
 	IOLinc,
-} from 'insteon-plm';
+} from '../../plm/main';
 import { InsteonModemConfigNode } from '../../types/types';
 import { Request, Response } from 'express';
 import { validatePLMConnection } from '../../device/insteonDeviceConfig/configMethods';
+import {
+	registerManagerRoutes,
+	setActiveModemNode,
+	syncPlmSnapshotToStore,
+	notifyIncomingPacket
+} from '../../manager/api';
 
 /* Interfaces */
 interface PLMConfigNodeProps extends NodeProperties {
@@ -49,8 +55,11 @@ export = function(RED: Red){
 		this.name = props.name;
 
 		/* Setting up PLM */
-		setupPLM(this);
+		setupPLM(RED, this);
 	});
+
+	/* Register full-screen Insteon Manager UI & REST/SSE API */
+	registerManagerRoutes(RED);
 
 	// Setting up server to get serial nodes
 	RED.httpAdmin.get(
@@ -76,6 +85,13 @@ export = function(RED: Red){
 		RED.auth.needsPermission('serial.read'),
 		(req: any, res: any) => manageDevice(RED, req, res)
 	);
+
+	/* Server to ping/identify a single device via ID Request (0x10) */
+	RED.httpAdmin.post(
+		"/insteon-plm-query-device",
+		RED.auth.needsPermission('serial.read'),
+		(req: any, res: any) => queryPlmDevice(RED, req, res)
+	);
 	
 	/* Server to handle device configuration and link changes */
 	RED.httpAdmin.post(
@@ -94,7 +110,7 @@ export = function(RED: Red){
 
 //#region Connection Functions
 
-function setupPLM(node: InsteonModemConfigNode){
+function setupPLM(RED: Red, node: InsteonModemConfigNode){
 
 	/* Removing old PLM */
 	removeOldPLM(node);
@@ -103,40 +119,53 @@ function setupPLM(node: InsteonModemConfigNode){
 	node.plm = new PLM(node.path);
 
 	/* Waiting on events */
-	node.on('close', () => onNodeClose(node));
-	node.plm.on('connected', () => onConnected(node));
-	node.plm.on('disconnected', () => onDisconnected(node));
-	node.plm.on('error', (error: Error) => onError(node, error));
-	node.plm.on('packet', (packet: Packet.Packet) => onPacket(node, packet));
+	node.on('close', () => onNodeClose(RED, node));
+	// @ts-ignore
+	node.plm?.on('connected', () => onConnected(RED, node));
+	// @ts-ignore
+	node.plm?.on('ready', () => onReady(RED, node));
+	// @ts-ignore
+	node.plm?.on('disconnected', () => onDisconnected(RED, node));
+	// @ts-ignore
+	node.plm?.on('error', (error: Error) => onError(RED, node, error));
+	// @ts-ignore
+	node.plm?.on('packet', (packet: Packet.Packet) => onPacket(RED, node, packet));
 }
 
 //#endregion
 
 //#region Event Functions
 
-function onConnected(node: InsteonModemConfigNode){
+function onConnected(RED: Red, node: InsteonModemConfigNode){
 	node.log('Connected');
 
 	node.errored = false;
-	
-	/* As soon as the modem is ready, load the links since the device factory
-	 * method depends on the linkData to create device instances
-	 */
-	node.plm?.syncLinks();
+	setActiveModemNode(RED, node);
 
 	/* Emitting Status */
 	node.emit('connected');
 }
-function onDisconnected(node: InsteonModemConfigNode){
+function onReady(RED: Red, node: InsteonModemConfigNode){
+	const id = node.plm?.info?.id ? Utilities.toAddressString(node.plm.info.id) : 'unknown';
+	const linkCount = node.plm?.links?.length ?? 0;
+	node.log(`Ready (PLM ${id}, ${linkCount} links synced)`);
+
+	syncPlmSnapshotToStore(RED, node);
+
+	/* Emitting Status */
+	node.emit('ready');
+}
+function onDisconnected(RED: Red, node: InsteonModemConfigNode){
 	node.log('Disconnected');
+	setActiveModemNode(RED, null);
 
 	/* Emitting Status */
 	node.emit('disconnected');
 
 	/* Setting up reconnection */
-	setTimeout(_ => setupPLM(node), reconnectTime)
+	setTimeout(_ => setupPLM(RED, node), reconnectTime)
 }
-function onError(node: InsteonModemConfigNode, error: Error){
+function onError(RED: Red, node: InsteonModemConfigNode, error: Error){
 
 	if(!node.errored){
 		node.errored = true;
@@ -147,13 +176,15 @@ function onError(node: InsteonModemConfigNode, error: Error){
 	node.emit('error', error);
 
 	/* Setting up reconnection */
-	setTimeout(_ => setupPLM(node), reconnectTime);
+	setTimeout(_ => setupPLM(RED, node), reconnectTime);
 }
-function onPacket(node: InsteonModemConfigNode, packet: Packet.Packet){
+function onPacket(RED: Red, node: InsteonModemConfigNode, packet: Packet.Packet){
+	notifyIncomingPacket(RED, packet);
 	/* Emitting Packet */
 	node.emit('packet', packet);
 }
-function onNodeClose(node: InsteonModemConfigNode){
+function onNodeClose(RED: Red, node: InsteonModemConfigNode){
+	setActiveModemNode(RED, null);
 	/* Closing PLM */
 	removeOldPLM(node);
 }
@@ -163,17 +194,17 @@ function onNodeClose(node: InsteonModemConfigNode){
 //#region Server Functions
 
 async function getInsteonPorts(req: Request, res: Response){
-
 	try{
-		const devices = await PLM.getPlmDevices();
-
-		res.json(devices);
+		const fs = require('fs');
+		const files = fs.readdirSync('/dev/').filter((f: string) => f.startsWith('ttyUSB') || f.startsWith('ttyACM') || f.startsWith('ttyAMA') || f.startsWith('serial'));
+		const ports = files.map((f: string) => ({ comName: '/dev/' + f, path: '/dev/' + f, id: 'Unknown PLM', info: {} }));
+		res.json(ports);
 	}
-	catch(e){
+	catch (e: any){
 		res.status(500).send({message: 'An error has occured', caught: e.message});
 	}
-
 }
+
 
 async function getInsteonLinks(RED: Red, req: Request, res: Response){
 	/* Lookup the PLM Config Node by the node ID that was passed in via the request */
@@ -183,8 +214,35 @@ async function getInsteonLinks(RED: Red, req: Request, res: Response){
 		/* Send the links back to the client */
 		res.json(await PLMConfigNode?.plm?.syncLinks() ?? []);
 	}
-	catch(e){
+	catch (e: any){
 		res.status(500).send({message: 'An error has occured', caught: e.message});
+	}
+}
+
+async function queryPlmDevice(RED: Red, req: Request, res: Response){
+	const address = req.body.address;
+	try{
+		const PLMConfigNode = validatePLMConnection(RED, req.body.id);
+		const raw: any = await PLMConfigNode.plm!.queryDeviceInfo(address);
+		const full = (PLM as any).getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+		const catHex = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
+		const subcatHex = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
+		const fwHex = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
+		res.json({
+			address,
+			online: true,
+			raw,
+			info: full || {
+				name: 'Unknown Device',
+				description: `Cat ${catHex} / Subcat ${subcatHex}`,
+				cat: catHex,
+				subcat: subcatHex,
+				firmware: fwHex
+			}
+		});
+	}
+	catch (e: any){
+		res.json({ address, online: false, error: e?.message || 'No response' });
 	}
 }
 
@@ -212,44 +270,47 @@ async function manageDevice(RED: Red, req: Request, res: Response){
 		let deviceCache = {} as any;
 		
 		if(req.body.action === 'addNewDevice'){
-			/* First check to see if the device is already linked to the modem */
-			try{
-				device = PLMConfigNode.plm?.getDeviceInstance(address);
-			}catch(e){
-				
-			}
-			
-			if(device === undefined){
-			
-			}
-			PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Linking Device...'});
-			try{
-				result = await PLMConfigNode?.plm?.linkDevice(address);
-				messageVerb = "linked";
-			}catch(e){
-				PLMConfigNode.status({fill: 'red', shape: 'dot', text: 'Linking failed.'});
-				res.status(500).send({message: "Failed to link device", caught: e.message});
-				return;
-			}
-
-			PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Waiting...'});
-
-			await sleep(1000);
-
+			/* Verify the device is reachable before putting the PLM into linking mode */
 			PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Querying Device...'});
-			
 			try{
-				/* Get device info after we've added it */
 				deviceCache.info = await PLMConfigNode.plm?.queryDeviceInfo(address);
-			}catch(e){
-				PLMConfigNode.status({fill: 'red', shape: 'dot', text: 'Failed to Query Device...'});
-				res.status(500).send({message: "Failed to get device info", caught: e.message});
+			}catch (e: any){
+				PLMConfigNode.status({fill: 'red', shape: 'dot', text: 'Device did not respond.'});
+				res.status(500).send({
+					message: "Device not reachable",
+					caught: `Device ${Utilities.toAddressString(address)} did not respond. Make sure it is powered on (or awake if battery-powered) and in range.`
+				});
 				return;
+			}
+
+			/* Check if the device is already linked in the PLM database to avoid creating duplicate links */
+			const existingLinks = await PLMConfigNode?.plm?.syncLinks() ?? [];
+			const targetAddr = Utilities.toAddressString(address).toUpperCase();
+			const alreadyLinked = existingLinks.some((l: any) =>
+				Utilities.toAddressString(l.device).toUpperCase() === targetAddr
+			);
+
+			if(alreadyLinked){
+				PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Already linked in PLM; importing...'});
+				messageVerb = "imported (already linked in PLM)";
+			}else{
+				PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Linking Device...'});
+				try{
+					result = await PLMConfigNode?.plm?.linkDevice(address);
+					messageVerb = "linked";
+				}catch (e: any){
+					PLMConfigNode.status({fill: 'red', shape: 'dot', text: 'Linking failed.'});
+					res.status(500).send({message: "Failed to link device", caught: e?.message || String(e)});
+					return;
+				}
+
+				PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Waiting...'});
+				await sleep(1000);
 			}
 
 			PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Creating Device Instance...'});
 			
-			device = await PLMConfigNode.plm?.getDeviceInstance(address, { debug: false, syncInfo: false, syncLinks: false, cache: deviceCache });
+			device = await PLMConfigNode.plm?.getDeviceInstance(address, { debug: false, syncInfo: false, syncLinks: false, cache: deviceCache } as any);
 
 			PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Loading Device Config...'});
 			
@@ -263,25 +324,42 @@ async function manageDevice(RED: Red, req: Request, res: Response){
 			
 		}else if(req.body.action === 'removeDevice'){
 			PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Removing Device...'});
+			let deviceResponded = false;
 			try{
 				/* Get device info before we remove it */
 				deviceCache.info = await PLMConfigNode.plm?.queryDeviceInfo(address);
-			}catch(e){
-				/* don't do anything, if the device is broken we should still try and unlink it */
-				PLMConfigNode.status({fill: 'red', shape: 'dot', text: 'Device did not respond...'});
+				deviceResponded = true;
+			}catch (e: any){
+				/* Device is offline/unreachable — we will remove its links from the PLM directly */
+				PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Device offline; clearing PLM links...'});
 			}
-			
-			await sleep(1000);
-			
-			try{
-				PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Removing Device Link From PLM...'});
-				result = await PLMConfigNode?.plm?.unlinkDevice(address);
-				messageVerb = "unlinked";			
-			}catch(e){
-				PLMConfigNode.status({fill: 'red', shape: 'dot', text: 'Removing Device Link Failed.'});
-				
-				res.status(500).send({message: "Failed to unlink device", caught: e.message});
-				return;
+
+			if(deviceResponded){
+				await sleep(1000);
+				try{
+					PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Unlinking Device & PLM...'});
+					result = await PLMConfigNode?.plm?.unlinkDevice(address);
+					messageVerb = "unlinked";
+				}catch (e: any){
+					PLMConfigNode.status({fill: 'yellow', shape: 'dot', text: 'Unlink failed; clearing PLM links...'});
+				}
+			}
+
+			/* Ensure all matching link records (Controller & Responder, all groups) are removed from the PLM EEPROM */
+			const targetAddr = Utilities.toAddressString(address).toUpperCase();
+			const currentLinks = await PLMConfigNode?.plm?.syncLinks() ?? [];
+			const matchingLinks = currentLinks.filter((l: any) =>
+				Utilities.toAddressString(l.device).toUpperCase() === targetAddr
+			);
+
+			for(const link of matchingLinks){
+				await PLMConfigNode?.plm?.deleteLink(address, link.group, link.type);
+			}
+
+			if(!messageVerb){
+				messageVerb = matchingLinks.length > 0
+					? `removed from PLM (${matchingLinks.length} stale link${matchingLinks.length === 1 ? '' : 's'} deleted)`
+					: "removed from PLM";
 			}
 		}else{
 			throw new Error("Invalid action");
@@ -297,17 +375,22 @@ async function manageDevice(RED: Red, req: Request, res: Response){
 		
 		PLMConfigNode.status({});
 
+		const deviceLabel = deviceCache?.info?.description || deviceCache?.info?.name || Utilities.toAddressString(address);
+		const configNodeType = (deviceCache?.info && deviceCache.info.cat !== undefined && deviceCache.info.subcat !== undefined)
+			? getConfigNodeType(deviceCache.info.cat, deviceCache.info.subcat)
+			: 'insteon-device-config';
+
 		res.json({
 			result: result,
 			links: links,
 			action: req.body.action,
 			deviceCache: deviceCache,
-			configNodeType: getConfigNodeType(deviceCache.info.cat, deviceCache.info.subcat),
-			message: `Device ${deviceCache.info.description} was ${messageVerb}`
+			configNodeType: configNodeType,
+			message: `Device ${deviceLabel} was ${messageVerb}`
 		});
 
 	}
-	catch(e){
+	catch (e: any){
 		res.status(500).send({message: 'A linking error has occured.', caught: e.message});
 	}
 }
@@ -365,7 +448,7 @@ async function updateDeviceConfig(RED: Red, req: Request, res: Response){
 			deviceConfigNode?.status({fill: 'yellow', shape: 'dot', text: `Deleting Links...`});
 			
 			for(let i = 0; i < req.body.deletedLinks.length; i++){
-				await device?.clearDatabaseRecord(req.body.deletedLinks[i]).catch(function(){ res.status(500).send({message: 'An error has occured', caught: "clearDatabaseRecord failed"}) });
+				await device?.clearDatabaseRecord(req.body.deletedLinks[i]);
 			}
 		}
 		
@@ -418,7 +501,7 @@ async function updateDeviceConfig(RED: Red, req: Request, res: Response){
 		});
 
 	}
-	catch(e){
+	catch (e: any){
 		res.status(500).send({message: 'An error has occured', caught: e.message});
 	}
 }
@@ -523,7 +606,7 @@ async function updateSceneConfig(RED: Red, req: Request, res: Response){
 			
 			const uniqueDeviceAddresses = [...new Set(req.body.deviceLinksToAdd.map((d: any) => d.deviceAddress))];
 			
-			await uniqueDeviceAddresses.map(async (address: any) => {
+			for(const address of uniqueDeviceAddresses as any[]){
 				node?.status({fill: 'yellow', shape: 'dot', text: `Writing high water mark to ${descriptions[address]}...`});
 
 				let device = devices[address];
@@ -531,8 +614,8 @@ async function updateSceneConfig(RED: Red, req: Request, res: Response){
 				/* Write new highwater link */
 				let highWaterAddress = Utilities.calculateHighWaterAddress(device.links);
 
-				let result = await device?.clearDatabaseRecord(highWaterAddress, true);
-			});
+				await device?.clearDatabaseRecord(highWaterAddress, true);
+			}
 
 		}
 
@@ -599,7 +682,7 @@ async function updateSceneConfig(RED: Red, req: Request, res: Response){
 				let deviceAddress = Utilities.toAddressArray(deleteLink.deviceAddress);
 				let device = devices[deleteLink.deviceAddress];
 				let operation = AllLinkRecordOperation.ModifyFirstFoundOrAdd;
-				let type = AllLinkRecordType.Deleted;
+				let type = (AllLinkRecordType as any).Deleted;
 				const linkData = [device.cat,device.subcat,device.firmware] as Byte[];
 
 				node?.status({fill: 'yellow', shape: 'dot', text: `Deleting ${deleteLink.control ? "controler" : "responder"} link for ${descriptions[deleteLink.foreignAddress]} from ${descriptions[deleteLink.deviceAddress]}...`});
@@ -633,7 +716,7 @@ async function updateSceneConfig(RED: Red, req: Request, res: Response){
 
 		res.json(data);
 	}
-	catch(e){
+	catch (e: any){
 		res.status(500).send({message: 'An error has occured while updating the scene.', caught: e.message});
 	}
 }

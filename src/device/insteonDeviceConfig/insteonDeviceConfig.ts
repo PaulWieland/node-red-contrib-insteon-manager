@@ -9,7 +9,7 @@
 */
 
 /* Importing Libraries and types */
-import { Red } from 'node-red';
+import { NodeAPI as Red } from 'node-red';
 import { InsteonDeviceConfigNode } from '../../types/types';
 import { setupDevice, DeviceConfigNodeProps } from './configMethods';
 

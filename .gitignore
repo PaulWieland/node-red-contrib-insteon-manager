@@ -1,11 +1,15 @@
 # Node
-node_modules
+node_modules/
+*.tgz
 
 # Build
-dist
+dist/
 
-# Test
+# Local development & deployment
+.local-dev/
 update.sh
 
-# VSCode
+# OS & Editor
+.DS_Store
 *.code-workspace
+

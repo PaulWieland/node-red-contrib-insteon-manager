@@ -1,0 +1,2695 @@
+import fs from 'fs';
+import path from 'path';
+import { EventEmitter } from 'events';
+import express, { Request, Response } from 'express';
+import { NodeAPI as Red } from 'node-red';
+import PLM, { AllLinkRecordOperation, AllLinkRecordType, Byte, InsteonDevice, Packet, PacketID, Utilities } from '../plm/main';
+import { getDeviceCapabilities } from '../plm/capabilities';
+import { InsteonModemConfigNode } from '../types/types';
+import { InsteonManagerStore, SceneMember } from './store';
+
+let storeInstance: InsteonManagerStore | null = null;
+let activeModemNode: InsteonModemConfigNode | null = null;
+const modemLifecycle = new EventEmitter();
+modemLifecycle.setMaxListeners(200);
+const sceneLifecycle = new EventEmitter();
+sceneLifecycle.setMaxListeners(200);
+const recentSceneEvents = new Map<string, number>();
+
+export interface SceneStateEvent {
+	group: number;
+	sceneName: string;
+	areaName?: string;
+	room?: string;
+	topic: 'on' | 'off' | 'dim';
+	status: 'on' | 'off';
+	level: number;
+	fast?: boolean;
+	source: 'physical' | 'remote';
+	triggerAddress?: string;
+	triggerButton?: number;
+	timestamp: string;
+}
+
+export function onSceneStateChange(listener: (ev: SceneStateEvent) => void): () => void {
+	sceneLifecycle.on('scene-state', listener);
+	return () => {
+		sceneLifecycle.removeListener('scene-state', listener);
+	};
+}
+
+function emitSceneStateEvent(ev: SceneStateEvent): void {
+	if (ev.source === 'physical') {
+		const dedupeKey = `${ev.group}:${ev.status}:${ev.level}:${ev.triggerAddress || ''}:${ev.triggerButton || 1}`;
+		const nowMs = Date.now();
+		const prevMs = recentSceneEvents.get(dedupeKey) || 0;
+		if (nowMs - prevMs < 1500) return;
+		recentSceneEvents.set(dedupeKey, nowMs);
+		if (recentSceneEvents.size > 100) {
+			for (const [k, ts] of recentSceneEvents.entries()) {
+				if (nowMs - ts > 5000) recentSceneEvents.delete(k);
+			}
+		}
+	}
+	sceneLifecycle.emit('scene-state', ev);
+}
+let routesRegistered = false;
+const sseClients = new Set<Response>();
+
+// High-level FIFO PLM job queue so multi-step hardware operations never interleave on the modem
+let plmQueueChain: Promise<void> = Promise.resolve();
+let plmCurrentJob: string | null = null;
+const plmPendingJobs: string[] = [];
+
+function getPlmQueueStatus() {
+	return {
+		active: plmCurrentJob !== null,
+		current: plmCurrentJob,
+		pending: plmPendingJobs.length
+	};
+}
+
+function broadcastQueueStatus(): void {
+	broadcastEvent('queue-status', getPlmQueueStatus());
+}
+
+export function runPlmJob<T>(label: string, fn: () => Promise<T>): Promise<T> {
+	plmPendingJobs.push(label);
+	broadcastQueueStatus();
+
+	const run = async (): Promise<T> => {
+		const idx = plmPendingJobs.indexOf(label);
+		if (idx !== -1) plmPendingJobs.splice(idx, 1);
+		plmCurrentJob = label;
+		broadcastQueueStatus();
+		try {
+			return await fn();
+		} finally {
+			plmCurrentJob = null;
+			broadcastQueueStatus();
+		}
+	};
+
+	const resultPromise = plmQueueChain.then(run, run);
+	plmQueueChain = resultPromise.then(() => undefined, () => undefined);
+	return resultPromise;
+}
+const LINKING_SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const PLM_LINKING_KEEPALIVE_MS = 3 * 60 * 1000;    // Refresh PLM's 4-min hardware linking timer every 3 min
+const PLM_LINKING_REARM_DELAY_MS = 500;            // Brief settle delay after 0x53 before re-arming 0x64
+
+let linkingState: {
+	active: boolean;
+	mode: number;
+	group: number;
+	startedAt: string | null;
+	expiresAt: string | null;
+	linkedDevices: string[];
+} = {
+	active: false,
+	mode: 0x03,
+	group: 1,
+	startedAt: null,
+	expiresAt: null,
+	linkedDevices: []
+};
+let linkingTimeout: ReturnType<typeof setTimeout> | null = null;
+let linkingKeepalive: ReturnType<typeof setInterval> | null = null;
+let linkingRearmTimeout: ReturnType<typeof setTimeout> | null = null;
+
+function clearLinkingTimers(): void {
+	if (linkingTimeout) { clearTimeout(linkingTimeout); linkingTimeout = null; }
+	if (linkingKeepalive) { clearInterval(linkingKeepalive); linkingKeepalive = null; }
+	if (linkingRearmTimeout) { clearTimeout(linkingRearmTimeout); linkingRearmTimeout = null; }
+}
+
+function resetLinkingKeepalive(): void {
+	if (linkingKeepalive) { clearInterval(linkingKeepalive); linkingKeepalive = null; }
+	linkingKeepalive = setInterval(() => {
+		if (!linkingState.active || !activeModemNode?.plm?.connected) return;
+		runPlmJob('Refreshing PLM linking mode...', async () => {
+			if (!linkingState.active || !activeModemNode?.plm?.connected) return;
+			await activeModemNode.plm.cancelLinking().catch(() => {});
+			if (!linkingState.active || !activeModemNode?.plm?.connected) return;
+			await activeModemNode.plm.startLinking(linkingState.mode as any, linkingState.group as Byte);
+		}).catch(() => {});
+	}, PLM_LINKING_KEEPALIVE_MS);
+}
+
+async function stopLinkingSession(
+	RED: Red,
+	options: { sendCancel?: boolean; reason?: 'manual' | 'timeout' | 'disconnected' } = {}
+): Promise<string[]> {
+	const addressesToSync = [...linkingState.linkedDevices];
+	const wasActive = linkingState.active;
+	clearLinkingTimers();
+	linkingState = {
+		active: false,
+		mode: 0x03,
+		group: 1,
+		startedAt: null,
+		expiresAt: null,
+		linkedDevices: []
+	};
+
+	if (options.sendCancel !== false && activeModemNode?.plm?.connected) {
+		try {
+			await runPlmJob('Exiting PLM linking mode...', async () => {
+				if (activeModemNode?.plm?.connected) {
+					await activeModemNode.plm.cancelLinking();
+				}
+			});
+		} catch (err) {
+			if (options.reason === 'manual') throw err;
+		}
+	}
+
+	if (wasActive || options.reason === 'manual') {
+		broadcastEvent('linking-status', {
+			...linkingState,
+			reason: options.reason || 'manual',
+			syncedCount: addressesToSync.length
+		});
+	}
+
+	if (addressesToSync.length > 0 && activeModemNode?.plm?.connected) {
+		runPlmJob('Syncing PLM links after linking...', async () => {
+			const plm = getActivePlm();
+			const plmAddr = Utilities.toAddressString(plm.info.id);
+			const store = getManagerStore(RED);
+			// Ensure every newly linked device also has the reverse reporting link (Device Controller G1 -> PLM Responder G1)
+			for (const addr of addressesToSync) {
+				try {
+					const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+					const devMeta = store.getState().devices[addr];
+					const cCat = devMeta?.cat ? (parseInt(devMeta.cat, 16) as Byte) : (0x01 as Byte);
+					const cSub = devMeta?.subcat ? (parseInt(devMeta.subcat, 16) as Byte) : (0x00 as Byte);
+					const cFw = devMeta?.firmware ? (parseInt(devMeta.firmware, 16) as Byte) : (0x00 as Byte);
+					await plm.manageAllLinkRecord(
+						addrBytes,
+						0x01 as Byte,
+						AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+						AllLinkRecordType.Responder,
+						[cCat, cSub, cFw]
+					);
+					await writeDeviceLink(plm, addr, plmAddr, 1, true, 100, 31, 1);
+				} catch {}
+			}
+			await plm.syncLinks();
+			if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+			await new Promise(r => setTimeout(r, 1000));
+		}).catch(() => {});
+		for (const addr of addressesToSync) {
+			syncDeviceEeprom(RED, addr).catch(() => {});
+		}
+	}
+
+	return addressesToSync;
+}
+
+export function getManagerStore(RED: Red): InsteonManagerStore {
+	if (!storeInstance) {
+		const userDir = (RED.settings as any)?.userDir || '/data';
+		storeInstance = new InsteonManagerStore(userDir);
+	}
+	return storeInstance;
+}
+
+export function getActiveModemNode(): InsteonModemConfigNode | null {
+	return activeModemNode;
+}
+
+export function onActiveModemChange(listener: (node: InsteonModemConfigNode | null) => void): () => void {
+	modemLifecycle.on('changed', listener);
+	return () => {
+		modemLifecycle.removeListener('changed', listener);
+	};
+}
+
+export function setActiveModemNode(RED: Red, node: InsteonModemConfigNode | null): void {
+	activeModemNode = node;
+	const store = getManagerStore(RED);
+	modemLifecycle.emit('changed', node);
+	if (node && node.plm) {
+		broadcastEvent('plm-status', {
+			connected: !!node.plm.connected,
+			address: node.plm.info?.id ? Utilities.toAddressString(node.plm.info.id) : node.address
+		});
+	} else {
+		if (linkingState.active) {
+			stopLinkingSession(RED, { sendCancel: false, reason: 'disconnected' }).catch(() => {});
+		}
+		broadcastEvent('plm-status', { connected: false });
+	}
+	// Sync initial PLM snapshot if ready
+	if (node?.plm?.connected && node.plm.links) {
+		syncPlmSnapshotToStore(RED, node);
+	}
+}
+
+export function syncPlmSnapshotToStore(RED: Red, node: InsteonModemConfigNode): void {
+	if (!node?.plm) return;
+	const store = getManagerStore(RED);
+	const plmAddr = node.plm.info?.id && node.plm.info.id.some((b: number) => b !== 0)
+		? Utilities.toAddressString(node.plm.info.id)
+		: node.address;
+	const links = (node.plm.links || []).map((l: any) => ({
+		group: l.group,
+		device: Utilities.toAddressString(l.device),
+		type: l.type
+	}));
+
+	store.updatePlmSnapshot({
+		nodeId: node.id,
+		path: node.path,
+		address: plmAddr,
+		firmware: node.plm.info?.firmware !== undefined ? `0x${node.plm.info.firmware.toString(16).toUpperCase()}` : undefined,
+		links
+	});
+
+	broadcastEvent('state-updated', { reason: 'plm-synced' });
+}
+
+export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
+	const p: any = packet;
+
+	/* Handle manual Set-Button ALL-Linking Completed (0x53) ONLY when manual linking mode is active
+	 * (programmatic Adopt / Add-by-ID handles its own linkDevice + sync flow without racing). */
+	if (linkingState.active && p && p.type === PacketID.AllLinkingCompleted && Array.isArray(p.from) && p.from.length === 3) {
+		const addr = Utilities.toAddressString(p.from);
+		const store = getManagerStore(RED);
+		const full: any = (p.devcat != null && p.subcat != null)
+			? PLM.getFullDeviceInfo(p.devcat, p.subcat, p.firmware ?? 0)
+			: undefined;
+		const catHex = p.devcat != null ? `0x${p.devcat.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
+		const subcatHex = p.subcat != null ? `0x${p.subcat.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
+		const fwHex = p.firmware != null ? `0x${p.firmware.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
+
+		const device = store.upsertDevice(addr, {
+			online: true,
+			unlinked: false,
+			lastSeen: new Date().toISOString(),
+			...(full ? {
+				model: full.name,
+				description: full.description,
+				deviceClass: full.class
+			} : {}),
+			...(catHex ? { cat: catHex } : {}),
+			...(subcatHex ? { subcat: subcatHex } : {}),
+			...(fwHex ? { firmware: fwHex } : {})
+		});
+
+		if (!linkingState.linkedDevices.includes(addr)) {
+			linkingState.linkedDevices.push(addr);
+		}
+		broadcastEvent('linking-status', linkingState);
+		broadcastEvent('linking-completed', { device, group: p.allLinkGroup, linkCode: p.linkCode, continuous: true });
+
+		/* PLM hardware automatically exits ALL-Linking mode after each 0x53 completion.
+		 * Re-arm it immediately so the user can keep walking around pressing Set buttons.
+		 * Full PLM/EEPROM sync runs once linking mode is exited or times out. */
+		if (linkingRearmTimeout) clearTimeout(linkingRearmTimeout);
+		linkingRearmTimeout = setTimeout(() => {
+			linkingRearmTimeout = null;
+			if (!linkingState.active || !activeModemNode?.plm?.connected) return;
+			runPlmJob('Re-arming PLM linking mode...', async () => {
+				if (!linkingState.active || !activeModemNode?.plm?.connected) return;
+				await activeModemNode.plm.startLinking(linkingState.mode as any, linkingState.group as Byte);
+				if (linkingState.active) resetLinkingKeepalive();
+			}).catch(() => {});
+		}, PLM_LINKING_REARM_DELAY_MS);
+		return;
+	}
+
+	/* Only mark a device online from actual RF/powerline messages received FROM the device (0x50/0x51),
+	 * NOT from local PLM EEPROM packets like AllLinkRecordResponse (0x57). */
+	const isRemoteTraffic = p && (
+		p.type === PacketID.StandardMessageReceived ||
+		p.type === PacketID.ExtendedMessageReceived
+	);
+	if (isRemoteTraffic && Array.isArray(p.from) && p.from.length === 3) {
+		const addr = Utilities.toAddressString(p.from);
+		const store = getManagerStore(RED);
+		/* Only update state for devices already tracked in Insteon Manager —
+		 * do not auto-create entries for overheard traffic from other hubs or unlinked switches. */
+		if (store.getState().devices[addr]) {
+			const patch: any = {
+				online: true,
+				lastSeen: new Date().toISOString()
+			};
+			if (p.Flags?.subtype === 5 && p.cmd2 === 0xFF) {
+				patch.unlinked = true;
+			}
+			// Update live state from direct ACKs (cmd2 = exact level 0..255) and physical broadcasts (0x11-0x14)
+			const nowIso = new Date().toISOString();
+			const isSwitchCmd = p.cmd1 === 0x11 || p.cmd1 === 0x12 || p.cmd1 === 0x13 || p.cmd1 === 0x14;
+			const isOffCmd = p.cmd1 === 0x13 || p.cmd1 === 0x14;
+			const isFastCmd = p.cmd1 === 0x12 || p.cmd1 === 0x14;
+			if (p.cmd1 === 0x11 || p.cmd1 === 0x12) {
+				const isDirectAck = p.Flags?.subtype === 1; // ACKofDirectMessage
+				if (isDirectAck && typeof p.cmd2 === 'number') {
+					patch.level = Math.round((p.cmd2 / 255) * 100);
+				} else {
+					const cachedOn = store.getState().devices[addr]?.extendedConfig?.onLevel;
+					patch.level = typeof cachedOn === 'number' ? Math.round((cachedOn / 255) * 100) : 100;
+				}
+				patch.stateUpdatedAt = nowIso;
+			} else if (isOffCmd) {
+				patch.level = 0;
+				patch.stateUpdatedAt = nowIso;
+			}
+			// Battery sensor heartbeat (Group 4 broadcast: 0x11 = healthy, 0x13 = low battery)
+			const devEntry = store.getState().devices[addr];
+			if (p.Flags?.subtype === 6 && Array.isArray(p.to) && p.to[2] === 0x04 && (p.cmd1 === 0x11 || p.cmd1 === 0x13)) {
+				patch.lastHeartbeat = nowIso;
+				patch.batteryLow = (p.cmd1 === 0x13);
+			}
+			const updated = store.upsertDevice(addr, patch);
+			broadcastEvent('device-updated', updated);
+
+			// Auto-flush queued settings writes when a sleeping battery sensor wakes up and transmits
+			if (Array.isArray(devEntry?.pendingWrites) && devEntry.pendingWrites.length > 0 && activeModemNode?.plm?.connected) {
+				flushPendingWritesForDevice(RED, addr).catch(() => {});
+			}
+
+			// Propagate physical group broadcasts (subtype 6) / ALL-Link cleanups (subtype 2) to controlled scenes & 3-way peers
+			const isPhysicalGroup = p.Flags?.subtype === 6 || p.Flags?.subtype === 2;
+			if (isSwitchCmd && isPhysicalGroup) {
+				const btnGroup = p.Flags?.subtype === 6
+					? (Array.isArray(p.to) && typeof p.to[2] === 'number' ? p.to[2] : 1)
+					: (typeof p.cmd2 === 'number' && p.cmd2 > 0 ? p.cmd2 : 1);
+				const st = store.getState();
+				const updatedPeers = new Set<string>([addr]);
+				let sceneUpdated = false;
+
+				for (const sc of Object.values(st.scenes || {})) {
+					const members = sc.members || [];
+					const isCtrl = members.some(m =>
+						m.address.toUpperCase() === addr &&
+						(m.role === 'controller' || m.role === 'both') &&
+						(m.button || 1) === btnGroup
+					);
+					if (!isCtrl) continue;
+
+					const sceneLevel = isOffCmd ? 0 : (typeof patch.level === 'number' ? patch.level : 100);
+					store.upsertScene(sc.group, sc.name, undefined, { level: sceneLevel, stateUpdatedAt: nowIso });
+					sceneUpdated = true;
+					emitSceneStateEvent({
+						group: sc.group,
+						sceneName: sc.name || `Scene ${sc.group}`,
+						areaName: sc.areaName || (sc as any).floorName || '',
+						room: sc.room || '',
+						topic: isOffCmd ? 'off' : 'on',
+						status: isOffCmd ? 'off' : 'on',
+						level: sceneLevel,
+						fast: isFastCmd,
+						source: 'physical',
+						triggerAddress: addr,
+						triggerButton: btnGroup,
+						timestamp: nowIso
+					});
+
+					for (const m of members) {
+						const peerAddr = m.address.toUpperCase();
+						if (updatedPeers.has(peerAddr) || !st.devices[peerAddr]) continue;
+						if (m.role !== 'responder' && m.role !== 'both') continue;
+						const peerLevel = isOffCmd ? 0 : (isFastCmd ? 100 : (typeof m.onLevel === 'number' ? m.onLevel : 100));
+						const peerUpd = store.upsertDevice(peerAddr, { level: peerLevel, stateUpdatedAt: nowIso });
+						broadcastEvent('device-updated', peerUpd);
+						updatedPeers.add(peerAddr);
+					}
+				}
+
+				// Also propagate to any direct peer device with an active Responder link to (addr, btnGroup)
+				for (const [peerAddr, peerDev] of Object.entries(st.devices || {})) {
+					if (updatedPeers.has(peerAddr)) continue;
+					const matchLink = (peerDev.links || []).find((l: any) =>
+						l.Type?.active &&
+						!l.Type?.control &&
+						(l.deviceAddress || '').toUpperCase() === addr &&
+						Number(l.group) === btnGroup
+					);
+					if (!matchLink) continue;
+					const linkLvl = typeof matchLink.onLevel === 'number' ? Math.round((matchLink.onLevel / 255) * 100) : 100;
+					const peerLevel = isOffCmd ? 0 : (isFastCmd ? 100 : linkLvl);
+					const peerUpd = store.upsertDevice(peerAddr, { level: peerLevel, stateUpdatedAt: nowIso });
+					broadcastEvent('device-updated', peerUpd);
+					updatedPeers.add(peerAddr);
+				}
+
+				if (sceneUpdated) {
+					broadcastEvent('state-updated', { reason: 'physical-scene-update', from: addr, group: btnGroup });
+				}
+			}
+		}
+		broadcastEvent('packet', {
+			from: addr,
+			cmd1: p.cmd1,
+			cmd2: p.cmd2,
+			type: p.Type || p.type,
+			timestamp: new Date().toISOString()
+		});
+	}
+}
+
+function enrichDevice(dev: any): any {
+	if (!dev) return dev;
+	return {
+		...dev,
+		capabilities: getDeviceCapabilities(dev.cat, dev.subcat, dev.description || dev.model)
+	};
+}
+
+function broadcastEvent(event: string, data: any): void {
+	const out = event === 'device-updated' ? enrichDevice(data) : data;
+	const payload = `event: ${event}\ndata: ${JSON.stringify(out)}\n\n`;
+	for (const res of sseClients) {
+		try {
+			res.write(payload);
+		} catch {
+			sseClients.delete(res);
+		}
+	}
+}
+
+function getActivePlm(): PLM {
+	if (!activeModemNode || !activeModemNode.plm || !activeModemNode.plm.connected) {
+		throw new Error('PLM is not connected');
+	}
+	return activeModemNode.plm;
+}
+
+async function syncDeviceEepromUnlocked(RED: Red, address: string) {
+	const addr = address.toUpperCase();
+	const store = getManagerStore(RED);
+	broadcastEvent('device-sync-status', { address: addr, syncing: true });
+	try {
+		const plm = getActivePlm();
+		const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+
+		const raw: any = await plm.queryDeviceInfo(addrBytes, 5000);
+		const full: any = PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+		const catHex = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
+		const subcatHex = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
+		const fwHex = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
+
+		const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+		let config: any = undefined;
+		let extendedConfig: any = undefined;
+		let links: any[] = [];
+		let level: number | undefined = undefined;
+
+		try {
+			const statusPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+			if (statusPkt && typeof statusPkt.cmd2 === 'number') {
+				level = Math.round((statusPkt.cmd2 / 255) * 100);
+			}
+		} catch {}
+		try { config = await device?.readConfig(); } catch {}
+		try { extendedConfig = await device?.readExtendedConfig(); } catch {}
+		try {
+			const rawLinks = await device?.syncLinks() ?? [];
+			links = rawLinks.map((l: any) => ({
+				...l,
+				deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
+			}));
+		} catch {}
+
+		const updated = store.upsertDevice(addr, {
+			online: true,
+			unlinked: false,
+			lastSeen: new Date().toISOString(),
+			lastSynced: new Date().toISOString(),
+			...(level !== undefined ? { level, stateUpdatedAt: new Date().toISOString() } : {}),
+			model: full?.name || 'Unknown Device',
+			description: full?.description || `Cat ${catHex} / Subcat ${subcatHex}`,
+			cat: catHex,
+			subcat: subcatHex,
+			firmware: fwHex,
+			deviceClass: full?.class || 'InsteonDevice',
+			config,
+			extendedConfig,
+			links
+		});
+
+		broadcastEvent('device-updated', updated);
+		return updated;
+	} finally {
+		broadcastEvent('device-sync-status', { address: addr, syncing: false });
+	}
+}
+
+async function syncDeviceEeprom(RED: Red, address: string) {
+	const addr = address.toUpperCase();
+	return runPlmJob(`Syncing EEPROM for ${addr}...`, () => syncDeviceEepromUnlocked(RED, addr));
+}
+
+export interface SceneCommandOptions {
+	status?: 'on' | 'off';
+	level?: number;
+	fast?: boolean;
+	allowDiscreteBrightnessOverride?: boolean;
+}
+
+export interface SceneCommandResult {
+	mode: 'all-link' | 'discrete';
+	status: 'on' | 'off';
+	level?: number;
+	dimmed?: string[];
+	skippedNonDimmable?: string[];
+	failed?: Array<{ address: string; error: string }>;
+}
+
+export async function executeSceneCommand(
+	RED: Red,
+	plm: PLM,
+	group: number,
+	opts: SceneCommandOptions = {}
+): Promise<SceneCommandResult> {
+	const store = getManagerStore(RED);
+	const state = store.getState();
+	const sc = state.scenes[String(group)];
+	const hasLevel = typeof opts.level === 'number' && Number.isFinite(opts.level);
+
+	if (hasLevel) {
+		const enabled = (opts.allowDiscreteBrightnessOverride !== false) && (sc?.allowDiscreteBrightness !== false);
+		if (!enabled) {
+			const err: any = new Error('Discrete brightness is disabled for this scene');
+			err.statusCode = 400;
+			throw err;
+		}
+
+		const pct = Math.round(Math.max(0, Math.min(100, opts.level!)));
+		if (pct === 0) {
+			await runPlmJob(`Sending Scene ${group} OFF...`, async () => {
+				const cmd1: Byte = opts.fast ? 0x14 : 0x13;
+				await plm.sendAllLinkCommand(group as Byte, cmd1, 0x00);
+			});
+			const now = new Date().toISOString();
+			if (sc) {
+				store.upsertScene(group, sc.name, undefined, { level: 0, stateUpdatedAt: now });
+			}
+			const memberAddrs = new Set<string>();
+			if (sc?.members && sc.members.length > 0) {
+				sc.members.forEach(m => memberAddrs.add(m.address.toUpperCase()));
+			} else {
+				(state.plm?.links || []).filter(l => l.group === group).forEach(l => memberAddrs.add(l.device.toUpperCase()));
+			}
+			for (const addr of memberAddrs) {
+				if (state.devices[addr]) {
+					const updated = store.upsertDevice(addr, { level: 0, stateUpdatedAt: now });
+					broadcastEvent('device-updated', updated);
+				}
+			}
+			broadcastEvent('state-updated', { reason: 'scene-command', group, level: 0 });
+			emitSceneStateEvent({
+				group,
+				sceneName: sc?.name || `Scene ${group}`,
+				areaName: sc?.areaName || (sc as any)?.floorName || '',
+				room: sc?.room || '',
+				topic: 'off',
+				status: 'off',
+				level: 0,
+				fast: !!opts.fast,
+				source: 'remote',
+				timestamp: now
+			});
+			return { mode: 'all-link', status: 'off', level: 0 };
+		}
+
+		const memberAddrs = new Set<string>();
+		if (sc?.members && sc.members.length > 0) {
+			sc.members.forEach(m => memberAddrs.add(m.address.toUpperCase()));
+		} else {
+			(state.plm?.links || []).filter(l => l.group === group).forEach(l => memberAddrs.add(l.device.toUpperCase()));
+			if (memberAddrs.size === 0 && Array.isArray((plm as any).links)) {
+				for (const l of (plm as any).links) {
+					if (l.group === group && l.device) {
+						memberAddrs.add(Utilities.toAddressString(l.device).toUpperCase());
+					}
+				}
+			}
+		}
+
+		const dimmableAddrs: string[] = [];
+		const skippedNonDimmable: string[] = [];
+		for (const addr of memberAddrs) {
+			const dev = state.devices[addr];
+			const caps = getDeviceCapabilities(dev?.cat, dev?.subcat, dev?.description || dev?.model);
+			if (caps.controls.dimmable) {
+				dimmableAddrs.push(addr);
+			} else {
+				skippedNonDimmable.push(addr);
+			}
+		}
+
+		if (dimmableAddrs.length === 0) {
+			const err: any = new Error('No dimmable devices found in this scene');
+			err.statusCode = 400;
+			throw err;
+		}
+
+		const levelByte = Math.round((pct / 100) * 255) as Byte;
+		const cmd1: Byte = opts.fast ? 0x12 : 0x11;
+		const dimmed: string[] = [];
+		const failed: Array<{ address: string; error: string }> = [];
+
+		await runPlmJob(
+			`Setting Scene ${group} to ${pct}% (${dimmableAddrs.length} dimmer${dimmableAddrs.length === 1 ? '' : 's'})...`,
+			async () => {
+				for (const addr of dimmableAddrs) {
+					try {
+						const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+						await plm.sendStandardCommand(addrBytes, cmd1, levelByte);
+						const now = new Date().toISOString();
+						const updated = store.upsertDevice(addr, {
+							online: true,
+							level: pct,
+							stateUpdatedAt: now,
+							lastSeen: now
+						});
+						broadcastEvent('device-updated', updated);
+						dimmed.push(addr);
+					} catch (err: any) {
+						failed.push({ address: addr, error: err?.message || 'Command failed' });
+					}
+				}
+			}
+		);
+
+		if (dimmed.length === 0 && failed.length > 0) {
+			throw new Error(`Failed to dim scene members: ${failed.map(f => `${f.address} (${f.error})`).join(', ')}`);
+		}
+
+		const now = new Date().toISOString();
+		if (sc) {
+			store.upsertScene(group, sc.name, undefined, { level: pct, stateUpdatedAt: now });
+		}
+		broadcastEvent('state-updated', { reason: 'scene-command', group, level: pct });
+		emitSceneStateEvent({
+			group,
+			sceneName: sc?.name || `Scene ${group}`,
+			areaName: sc?.areaName || (sc as any)?.floorName || '',
+			room: sc?.room || '',
+			topic: 'dim',
+			status: 'on',
+			level: pct,
+			fast: !!opts.fast,
+			source: 'remote',
+			timestamp: now
+		});
+		return { mode: 'discrete', status: 'on', level: pct, dimmed, skippedNonDimmable, failed };
+	}
+
+	const status: 'on' | 'off' = opts.status === 'off' ? 'off' : 'on';
+	const cmd1: Byte = status === 'on' ? (opts.fast ? 0x12 : 0x11) : (opts.fast ? 0x14 : 0x13);
+	const cmd2: Byte = status === 'on' ? 0xFF : 0x00;
+	await runPlmJob(`Sending Scene ${group} ${status.toUpperCase()}...`, async () => {
+		await plm.sendAllLinkCommand(group as Byte, cmd1, cmd2);
+	});
+	const now = new Date().toISOString();
+	const newLevel = status === 'on' ? 100 : 0;
+	if (sc) {
+		store.upsertScene(group, sc.name, undefined, { level: newLevel, stateUpdatedAt: now });
+		broadcastEvent('state-updated', { reason: 'scene-command', group, level: newLevel });
+	}
+	emitSceneStateEvent({
+		group,
+		sceneName: sc?.name || `Scene ${group}`,
+		areaName: sc?.areaName || (sc as any)?.floorName || '',
+		room: sc?.room || '',
+		topic: status,
+		status,
+		level: newLevel,
+		fast: !!opts.fast,
+		source: 'remote',
+		timestamp: now
+	});
+	return { mode: 'all-link', status, level: newLevel };
+}
+
+/* Helper: write or update a link record in a device's EEPROM (handling High Water Mark cleanly) */
+async function writeDeviceLink(
+	plm: PLM,
+	targetAddress: string,
+	foreignAddress: string,
+	group: number,
+	isController: boolean,
+	onLevelPct: number = 100,
+	rampRate: number = 31,
+	data3: number = 0x01
+): Promise<void> {
+	const addrBytes = Utilities.toAddressArray(targetAddress) as Byte[];
+	const foreignBytes = Utilities.toAddressArray(foreignAddress) as Byte[];
+	const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+	const links: any[] = await device.syncLinks() ?? [];
+
+	const targetForeign = foreignAddress.toUpperCase();
+	const onLevelByte = Math.round((Math.max(0, Math.min(100, onLevelPct)) / 100) * 255) as Byte;
+	const rampByte = Math.max(0, Math.min(31, rampRate)) as Byte;
+	const data3Byte = Math.max(1, Math.min(255, data3 || 1)) as Byte;
+
+	// 1. Check if an active matching record already exists (update in place)
+	const existing = links.find(l =>
+		l.Type?.active &&
+		Utilities.toAddressString(l.device).toUpperCase() === targetForeign &&
+		l.group === group &&
+		Boolean(l.Type?.control) === isController
+	);
+
+	let slotAddress: Byte[] | null = existing ? existing.address : null;
+	let needNewHwm = false;
+
+	// 2. Otherwise reuse first inactive/deleted slot
+	if (!slotAddress) {
+		const freeSlot = links.find(l => !l.Type?.active && !l.Type?.highWater);
+		if (freeSlot) slotAddress = freeSlot.address;
+	}
+
+	// 3. Otherwise write at the current high water mark and advance HWM by 8 bytes
+	if (!slotAddress) {
+		const hwm = links.find(l => l.Type?.highWater);
+		if (hwm) {
+			slotAddress = hwm.address;
+			needNewHwm = true;
+		} else if (links.length > 0) {
+			slotAddress = Utilities.nextLinkAddress(links[links.length - 1].address);
+			needNewHwm = true;
+		} else {
+			slotAddress = [0x0F, 0xFF] as Byte[];
+			needNewHwm = true;
+		}
+	}
+
+	await device.modifyDatabase(slotAddress, {
+		group: group as Byte,
+		device: foreignBytes,
+		onLevel: isController ? (0x01 as Byte) : onLevelByte,
+		rampRate: isController ? (0x00 as Byte) : rampByte,
+		data3: isController ? (Math.max(1, group) as Byte) : data3Byte,
+		Type: {
+			active: true,
+			control: isController ? AllLinkRecordType.Controller : AllLinkRecordType.Responder,
+			highWater: false
+		}
+	});
+
+	if (needNewHwm && slotAddress) {
+		const nextHwm = Utilities.nextLinkAddress(slotAddress);
+		await device.clearDatabaseRecord(nextHwm, true);
+	}
+}
+
+interface LinkedFlowNodeRef {
+	id: string;
+	type: string;
+	kind: 'Device In' | 'Device Out' | 'Scene In' | 'Scene Out';
+	name: string;
+	flowId: string;
+	flowName: string;
+	disabled: boolean;
+}
+
+function collectLinkedFlowNodes(RED: Red): {
+	devices: Record<string, LinkedFlowNodeRef[]>;
+	scenes: Record<string, LinkedFlowNodeRef[]>;
+} {
+	const devices: Record<string, LinkedFlowNodeRef[]> = {};
+	const scenes: Record<string, LinkedFlowNodeRef[]> = {};
+	const eachNode = (RED.nodes as any)?.eachNode;
+	if (typeof eachNode !== 'function') return { devices, scenes };
+
+	const allNodes: any[] = [];
+	try {
+		eachNode((n: any) => { if (n) allNodes.push(n); });
+	} catch {
+		return { devices, scenes };
+	}
+
+	const tabNames = new Map<string, string>();
+	const legacyDeviceAddr = new Map<string, string>();
+	const legacySceneGroup = new Map<string, number>();
+
+	for (const n of allNodes) {
+		if (n.type === 'tab' || n.type === 'subflow') {
+			tabNames.set(n.id, String(n.label || n.name || (n.type === 'subflow' ? 'Subflow' : 'Flow')));
+		} else if (typeof n.type === 'string' && /^insteon.*device.*config$/.test(n.type)) {
+			const addr = typeof n.address === 'string' ? n.address.trim().toUpperCase() : '';
+			if (Utilities.validateAddress(addr)) legacyDeviceAddr.set(n.id, addr);
+		} else if (n.type === 'insteon-scene-config') {
+			const g = Number(n.group ?? n.scene);
+			if (Number.isInteger(g) && g >= 2 && g <= 254) legacySceneGroup.set(n.id, g);
+		}
+	}
+
+	for (const n of allNodes) {
+		if (n.type === 'insteon-device-command' || n.type === 'insteon-device-subscribe') {
+			const rawDev = typeof n.device === 'string' ? n.device.trim() : '';
+			const addr = Utilities.validateAddress(rawDev.toUpperCase())
+				? rawDev.toUpperCase()
+				: (legacyDeviceAddr.get(rawDev) || '');
+			if (!addr) continue;
+			const kind = n.type === 'insteon-device-subscribe' ? 'Device In' : 'Device Out';
+			const fallbackName = n.deviceName
+				? `${n.deviceName} ${n.type === 'insteon-device-subscribe' ? 'In' : 'Out'}`
+				: kind;
+			if (!devices[addr]) devices[addr] = [];
+			devices[addr].push({
+				id: n.id,
+				type: n.type,
+				kind,
+				name: (n.name && String(n.name).trim()) ? String(n.name).trim() : fallbackName,
+				flowId: n.z || '',
+				flowName: tabNames.get(n.z) || '',
+				disabled: !!n.d
+			});
+		} else if (n.type === 'insteon-scene-command' || n.type === 'insteon-scene-subscribe') {
+			const rawSc = typeof n.scene === 'string' ? n.scene.trim() : String(n.scene || '').trim();
+			let group: number | undefined;
+			const m = rawSc.match(/^group:(\d+)$/i);
+			if (m) group = parseInt(m[1], 10);
+			else if (legacySceneGroup.has(rawSc)) group = legacySceneGroup.get(rawSc);
+			else if (/^\d+$/.test(rawSc)) group = parseInt(rawSc, 10);
+			if (!group || group < 2 || group > 254) continue;
+			const key = String(group);
+			const kind = n.type === 'insteon-scene-subscribe' ? 'Scene In' : 'Scene Out';
+			const fallbackName = n.sceneName
+				? `${n.sceneName} ${n.type === 'insteon-scene-subscribe' ? 'In' : 'Out'}`
+				: kind;
+			if (!scenes[key]) scenes[key] = [];
+			scenes[key].push({
+				id: n.id,
+				type: n.type,
+				kind,
+				name: (n.name && String(n.name).trim()) ? String(n.name).trim() : fallbackName,
+				flowId: n.z || '',
+				flowName: tabNames.get(n.z) || '',
+				disabled: !!n.d
+			});
+		}
+	}
+
+	return { devices, scenes };
+}
+
+async function applyDeviceSettingsOnHardware(device: any, settings: Record<string, any>): Promise<void> {
+	for (const [key, val] of Object.entries(settings)) {
+		switch (key) {
+			case 'programLock': if (device.setProgramLock) await device.setProgramLock(!!val); break;
+			case 'LEDonTX': if (device.setLEDonTX) await device.setLEDonTX(!!val); break;
+			case 'resumeDim': if (device.setResumeDim) await device.setResumeDim(!!val); break;
+			case 'loadSense': if (device.setLoadSense) await device.setLoadSense(!!val); break;
+			case 'LEDDisabled': if (device.setLEDDisabled) await device.setLEDDisabled(!!val); break;
+			case 'keyBeep': if (device.setKeyBeep) await device.setKeyBeep(!!val); break;
+			case 'keypad8Button': if (device.setKeypad8Button) await device.setKeypad8Button(!!val); break;
+			case 'rampRate': if (device.setRampRate) await device.setRampRate(Number(val) as Byte); break;
+			case 'onLevel': if (device.setOnLevel) await device.setOnLevel(Number(val) as Byte); break;
+			case 'triggerReversed': if (device.setTriggerReversed) await device.setTriggerReversed(!!val); break;
+			case 'x10OnOff': if (device.setX10OnOff) await device.setX10OnOff(!!val); break;
+			case 'relayFollowsSensor': if (device.setRelayFollowsSensor) await device.setRelayFollowsSensor(!!val); break;
+			case 'relayMode':
+				if (val === 'latching' && device.setRelayLatching) {
+					await device.setRelayLatching();
+				} else if (device.setRelayMomentary) {
+					const m = val === 'momentaryModeB' ? 'modeB' : val === 'momentaryModeC' ? 'modeC' : 'modeA';
+					await device.setRelayMomentary(m);
+				}
+				break;
+			case 'momentaryDuration':
+				if (device.setMomentaryDuration) await device.setMomentaryDuration(Number(val));
+				break;
+			case 'ledBrightness': if (device.setLEDBrightness) await device.setLEDBrightness(Number(val) as Byte); break;
+			case 'motionCountdown': if (device.setMotionCountdown) await device.setMotionCountdown(Number(val) as Byte); break;
+			case 'lightSensitivity': if (device.setLightSensitivity) await device.setLightSensitivity(Number(val) as Byte); break;
+		}
+	}
+}
+
+const flushingPendingDevices = new Set<string>();
+async function flushPendingWritesForDevice(RED: Red, address: string): Promise<void> {
+	const addr = address.toUpperCase();
+	if (flushingPendingDevices.has(addr)) return;
+	flushingPendingDevices.add(addr);
+	try {
+		await runPlmJob(`Flushing queued writes to ${addr}...`, async () => {
+			const store = getManagerStore(RED);
+			const dev = store.getState().devices[addr];
+			const queue = Array.isArray(dev?.pendingWrites) ? [...dev.pendingWrites] : [];
+			if (queue.length === 0) return;
+			const plm = getActivePlm();
+			const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+			const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+
+			const remaining: typeof queue = [];
+			for (const item of queue) {
+				try {
+					if (item.kind === 'settings' && item.settings) {
+						await applyDeviceSettingsOnHardware(device, item.settings);
+					}
+				} catch {
+					remaining.push(item);
+				}
+			}
+
+			let config: any = undefined;
+			let extendedConfig: any = undefined;
+			try { config = await device?.readConfig(); } catch {}
+			try { extendedConfig = await device?.readExtendedConfig(); } catch {}
+
+			const updated = store.upsertDevice(addr, {
+				online: true,
+				lastSeen: new Date().toISOString(),
+				pendingWrites: remaining,
+				...(config ? { config } : {}),
+				...(extendedConfig ? { extendedConfig } : {})
+			});
+			broadcastEvent('device-updated', updated);
+		});
+	} finally {
+		flushingPendingDevices.delete(addr);
+	}
+}
+
+export function registerManagerRoutes(RED: Red): void {
+	if (routesRegistered) return;
+	routesRegistered = true;
+
+	const store = getManagerStore(RED);
+	const jsonBody = express.json({ limit: '15mb' });
+
+	// Serve full-screen Manager UI
+	RED.httpAdmin.get('/insteon-manager', (_req: Request, res: Response) => {
+		const uiPath = path.join(__dirname, 'ui', 'index.html');
+		if (fs.existsSync(uiPath)) {
+			res.sendFile(uiPath);
+		} else {
+			res.status(404).send('Insteon Manager UI not built yet.');
+		}
+	});
+
+	// Serve uploaded area map images safely
+	RED.httpAdmin.get('/insteon-manager/maps/:filename', (req: Request, res: Response) => {
+		const safeName = path.basename(req.params.filename);
+		const filePath = path.join(store.getMapsDir(), safeName);
+		if (fs.existsSync(filePath)) {
+			res.sendFile(filePath);
+		} else {
+			res.status(404).send('Map not found');
+		}
+	});
+
+	// SSE live event stream
+	RED.httpAdmin.get('/insteon-manager/api/events', (req: Request, res: Response) => {
+		res.setHeader('Content-Type', 'text/event-stream');
+		res.setHeader('Cache-Control', 'no-cache');
+		res.setHeader('Connection', 'keep-alive');
+		res.flushHeaders?.();
+		res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+		res.write(`event: queue-status\ndata: ${JSON.stringify(getPlmQueueStatus())}\n\n`);
+		sseClients.add(res);
+
+		const heartbeat = setInterval(() => {
+			try { res.write(': ping\n\n'); } catch { clearInterval(heartbeat); sseClients.delete(res); }
+		}, 25000);
+
+		req.on('close', () => {
+			clearInterval(heartbeat);
+			sseClients.delete(res);
+		});
+	});
+
+	// Instant cached state (<5ms, zero powerline traffic)
+	RED.httpAdmin.get('/insteon-manager/api/state', (_req: Request, res: Response) => {
+		const rawState = store.getState();
+		const enrichedDevices: Record<string, any> = {};
+		for (const [addr, dev] of Object.entries(rawState.devices)) {
+			enrichedDevices[addr] = {
+				...dev,
+				capabilities: getDeviceCapabilities(dev.cat, dev.subcat, dev.description || dev.model)
+			};
+		}
+		res.json({
+			connected: !!(activeModemNode?.plm?.connected),
+			linking: linkingState,
+			queue: getPlmQueueStatus(),
+			flowNodes: collectLinkedFlowNodes(RED),
+			state: {
+				...rawState,
+				devices: enrichedDevices
+			}
+		});
+	});
+
+	// Start continuous manual Set-Button linking mode (0x64: mode 0x03 = Either, 0x01 = Controller, 0x00 = Responder)
+	// Holds PLM in linking mode across multiple Set-button links until manually exited or 10-minute timeout.
+	RED.httpAdmin.post('/insteon-manager/api/plm/linking/start', jsonBody, async (req: Request, res: Response) => {
+		const mode = req.body?.mode !== undefined ? Number(req.body.mode) : 0x03;
+		const group = req.body?.group !== undefined ? Number(req.body.group) : 0x01;
+		try {
+			const ack = await runPlmJob('Starting PLM linking mode...', async () => {
+				const plm = getActivePlm();
+				return plm.startLinking(mode as any, group as Byte);
+			});
+			if (!ack) {
+				res.status(500).json({ ok: false, error: 'PLM rejected Start ALL-Linking command' });
+				return;
+			}
+			clearLinkingTimers();
+			const now = Date.now();
+			linkingState = {
+				active: true,
+				mode,
+				group,
+				startedAt: new Date(now).toISOString(),
+				expiresAt: new Date(now + LINKING_SESSION_TIMEOUT_MS).toISOString(),
+				linkedDevices: []
+			};
+			linkingTimeout = setTimeout(() => {
+				stopLinkingSession(RED, { sendCancel: true, reason: 'timeout' }).catch(() => {});
+			}, LINKING_SESSION_TIMEOUT_MS);
+			resetLinkingKeepalive();
+			broadcastEvent('linking-status', linkingState);
+			res.json({ ok: true, linking: linkingState });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to start linking mode' });
+		}
+	});
+
+	// Exit manual Set-Button linking mode (0x65) and sync any devices linked during the session
+	RED.httpAdmin.post('/insteon-manager/api/plm/linking/cancel', async (_req: Request, res: Response) => {
+		try {
+			getActivePlm();
+			const synced = await stopLinkingSession(RED, { sendCancel: true, reason: 'manual' });
+			res.json({ ok: true, linking: linkingState, syncedCount: synced.length });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to exit linking mode' });
+		}
+	});
+
+	// Update device metadata / area placement (instant save, zero powerline traffic)
+	RED.httpAdmin.put('/insteon-manager/api/devices/:address', jsonBody, (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const allowed: any = {};
+		for (const key of ['name', 'areaName', 'room', 'role', 'masterAddress', 'areaId', 'x', 'y', 'notes', 'keypadMode']) {
+			if (req.body[key] !== undefined) allowed[key] = req.body[key];
+		}
+		// Keep areaName in sync when placed on an area map
+		if (allowed.areaId && !allowed.areaName) {
+			const area = store.getState().areas.find(a => a.id === allowed.areaId);
+			if (area) allowed.areaName = area.name;
+		}
+		const updated = store.upsertDevice(address, allowed);
+		broadcastEvent('device-updated', updated);
+		res.json(updated);
+	});
+
+	// Lightweight non-mutating identify/ping for unknown peer addresses (does not add to store)
+	RED.httpAdmin.post('/insteon-manager/api/identify/:address', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const result = await runPlmJob(`Identifying ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const raw: any = await plm.queryDeviceInfo(addrBytes, 5000);
+				const full: any = PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+				const catHex = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
+				const subcatHex = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
+				const fwHex = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
+				return {
+					address,
+					online: true,
+					model: full?.name || 'Unknown Device',
+					description: full?.description || `Cat ${catHex} / Subcat ${subcatHex}`,
+					cat: catHex,
+					subcat: subcatHex,
+					firmware: fwHex
+				};
+			});
+			res.json(result);
+		} catch (err: any) {
+			res.json({ address, online: false, error: err?.message || 'No response' });
+		}
+	});
+
+	// Clear all unmanaged EEPROM link records from a device (preserves the active PLM and managed peer devices)
+	RED.httpAdmin.delete('/insteon-manager/api/devices/:address/links', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const { cleared, updated } = await runPlmJob(`Clearing unmanaged links on ${address}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+				const curState = store.getState();
+				const plmLinkedAddrs = new Set((curState.plm?.links || []).map(l => l.device.toUpperCase()));
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const links: any[] = await device.syncLinks() ?? [];
+
+				const seenSlots = new Set<string>();
+				const toClear: any[] = [];
+				for (const l of links) {
+					if (!l.Type?.active || !Array.isArray(l.address) || l.address.length !== 2) continue;
+					const peer = Utilities.toAddressString(l.device).toUpperCase();
+					const isManaged = peer === plmAddr || (!!curState.devices[peer] && plmLinkedAddrs.has(peer));
+					if (!peer || peer === '00.00.00' || isManaged) continue;
+					const slotKey = `${l.address[0]}-${l.address[1]}`;
+					if (seenSlots.has(slotKey)) continue;
+					seenSlots.add(slotKey);
+					toClear.push(l);
+				}
+
+				for (const rec of toClear) {
+					await device.clearDatabaseRecord(rec.address, false);
+				}
+
+				const dev = await syncDeviceEepromUnlocked(RED, address);
+				return { cleared: toClear.length, updated: dev };
+			});
+			res.json({ ok: true, cleared, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to clear unmanaged links' });
+		}
+	});
+
+	// Deduplicate identical active (peer, group, role, data3) EEPROM link records on a device
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/links/dedupe', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const { removed, updated } = await runPlmJob(`Cleaning duplicate links on ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const links: any[] = await device.syncLinks() ?? [];
+
+				const seenKeys = new Set<string>();
+				const seenSlots = new Set<string>();
+				const duplicates: any[] = [];
+				for (const l of links) {
+					if (!l.Type?.active || !Array.isArray(l.address) || l.address.length !== 2) continue;
+					const slotKey = `${l.address[0]}-${l.address[1]}`;
+					if (seenSlots.has(slotKey)) continue;
+					seenSlots.add(slotKey);
+					const peer = Utilities.toAddressString(l.device).toUpperCase();
+					if (!peer || peer === '00.00.00') continue;
+					const recKey = `${peer}:${l.group}:${l.Type.control ? 1 : 0}:${l.data3 ?? 0}`;
+					if (seenKeys.has(recKey)) {
+						duplicates.push(l);
+					} else {
+						seenKeys.add(recKey);
+					}
+				}
+
+				for (const dup of duplicates) {
+					await device.clearDatabaseRecord(dup.address, false);
+				}
+
+				const dev = await syncDeviceEepromUnlocked(RED, address);
+				return { removed: duplicates.length, updated: dev };
+			});
+			res.json({ ok: true, removed, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to clean duplicate device links' });
+		}
+	});
+
+	// Edit a specific EEPROM link record's onLevel (%) and rampRate (0..31) in place
+	RED.httpAdmin.put('/insteon-manager/api/devices/:address/links/:memAddr', jsonBody, async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const memHex = (req.params.memAddr || '').replace(/^0x/i, '').toUpperCase();
+		if (!/^[0-9A-F]{4}$/.test(memHex)) {
+			res.status(400).json({ ok: false, error: 'Invalid EEPROM memory address (expected 4 hex chars like 0FFF)' });
+			return;
+		}
+		const onLevelPct = Number(req.body?.onLevel);
+		const rampRate = Number(req.body?.rampRate);
+		if (!Number.isFinite(onLevelPct) || onLevelPct < 0 || onLevelPct > 100 || !Number.isFinite(rampRate) || rampRate < 0 || rampRate > 31) {
+			res.status(400).json({ ok: false, error: 'Invalid onLevel (0-100) or rampRate (0-31)' });
+			return;
+		}
+		const memBytes: Byte[] = [parseInt(memHex.slice(0, 2), 16) as Byte, parseInt(memHex.slice(2, 4), 16) as Byte];
+		try {
+			const updated = await runPlmJob(`Updating link 0x${memHex} on ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const links: any[] = await device.syncLinks() ?? [];
+				const rec = links.find(l => Array.isArray(l.address) && l.address[0] === memBytes[0] && l.address[1] === memBytes[1]);
+				if (!rec) throw new Error(`EEPROM record 0x${memHex} not found on ${address}`);
+
+				const onLevelByte = Math.round((onLevelPct / 100) * 255) as Byte;
+				await device.modifyDatabase(memBytes, {
+					group: rec.group as Byte,
+					device: rec.device as Byte[],
+					onLevel: onLevelByte,
+					rampRate: Math.round(rampRate) as Byte,
+					...(rec.data3 !== undefined ? { data3: rec.data3 as Byte } : {}),
+					Type: {
+						active: true,
+						control: rec.Type?.control ? AllLinkRecordType.Controller : AllLinkRecordType.Responder,
+						highWater: false
+					}
+				});
+				return syncDeviceEepromUnlocked(RED, address);
+			});
+			res.json({ ok: true, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to update device link' });
+		}
+	});
+
+	// Configure KeypadLinc button toggle mode, direct LED state, or follow/off masks
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/keypad-button', jsonBody, async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const button = Number(req.body?.button);
+		if (!Number.isInteger(button) || button < 1 || button > 8) {
+			res.status(400).json({ ok: false, error: 'Button must be an integer 1..8' });
+			return;
+		}
+		const { toggleMode, ledOn, followMask, offMask } = req.body || {};
+		try {
+			const updated = await runPlmJob(`Configuring button ${button} on ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				if (toggleMode && device.setButtonToggleMode) {
+					await device.setButtonToggleMode(button as Byte, toggleMode);
+				}
+				if (typeof ledOn === 'boolean' && device.setButtonLed) {
+					await device.setButtonLed(button as Byte, ledOn);
+				}
+				if (followMask !== undefined && device.setButtonFollowMask) {
+					await device.setButtonFollowMask(button as Byte, Number(followMask) as Byte);
+				}
+				if (offMask !== undefined && device.setButtonOffMask) {
+					await device.setButtonOffMask(button as Byte, Number(offMask) as Byte);
+				}
+				let extendedConfig: any = undefined;
+				try { extendedConfig = await device?.readExtendedConfig(0x01); } catch {}
+				return store.upsertDevice(address, {
+					online: true,
+					lastSeen: new Date().toISOString(),
+					...(extendedConfig ? { extendedConfig } : {})
+				});
+			});
+			broadcastEvent('device-updated', updated);
+			res.json({ ok: true, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to configure keypad button' });
+		}
+	});
+
+	// Single-Device Restore: rewrite PLM link, all managed scene links, and saved settings to a replacement/reset device
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/restore', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const existing = store.getState().devices[address];
+		if (!existing) {
+			res.status(404).json({ ok: false, error: `Device ${address} not found` });
+			return;
+		}
+		try {
+			const report = await runPlmJob(`Restoring EEPROM & links for ${address}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const catByte = existing.cat ? (parseInt(existing.cat, 16) as Byte) : (0x01 as Byte);
+				const subcatByte = existing.subcat ? (parseInt(existing.subcat, 16) as Byte) : (0x00 as Byte);
+				const fwByte = existing.firmware ? (parseInt(existing.firmware, 16) as Byte) : (0x00 as Byte);
+
+				let linksWritten = 0;
+				let settingsWritten = 0;
+				const errors: string[] = [];
+
+				// 1. Ensure Group 1 PLM <-> Device links exist
+				try {
+					await plm.manageAllLinkRecord(addrBytes, 0x01 as Byte, AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd, AllLinkRecordType.Controller, [catByte, subcatByte, fwByte]);
+					await plm.manageAllLinkRecord(addrBytes, 0x01 as Byte, AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd, AllLinkRecordType.Responder, [catByte, subcatByte, fwByte]);
+					await writeDeviceLink(plm, address, plmAddr, 1, false, 100, 31, 1);
+					await writeDeviceLink(plm, address, plmAddr, 1, true, 100, 31, 1);
+					linksWritten += 2;
+				} catch (e: any) {
+					errors.push(`Group 1 PLM link: ${e?.message || 'failed'}`);
+				}
+
+				// 2. Rewrite all managed scene links involving this device
+				const scenes = Object.values(store.getState().scenes || {});
+				for (const sc of scenes) {
+					const members = sc.members || [];
+					const selfMembers = members.filter(m => m.address.toUpperCase() === address);
+					if (selfMembers.length === 0) continue;
+
+					for (const sm of selfMembers) {
+						const btn = sm.button || 1;
+						try {
+							await plm.manageAllLinkRecord(addrBytes, sc.group as Byte, AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd, AllLinkRecordType.Controller, [catByte, subcatByte, fwByte]);
+							await writeDeviceLink(plm, address, plmAddr, sc.group, false, sm.onLevel ?? 100, sm.rampRate ?? 31, btn);
+							linksWritten++;
+						} catch (e: any) {
+							errors.push(`Scene ${sc.group} PLM link: ${e?.message || 'failed'}`);
+						}
+
+						// Peer-to-peer links for controllers/responders in the scene
+						if (sm.role === 'controller' || sm.role === 'both') {
+							for (const peer of members) {
+								const peerAddr = peer.address.toUpperCase();
+								if (peerAddr === address || (peer.role !== 'responder' && peer.role !== 'both')) continue;
+								try {
+									await writeDeviceLink(plm, address, peerAddr, btn, true, 100, 31, btn);
+									linksWritten++;
+								} catch (e: any) {
+									errors.push(`Scene ${sc.group} ctrl->${peerAddr}: ${e?.message || 'failed'}`);
+								}
+							}
+						}
+						if (sm.role === 'responder' || sm.role === 'both') {
+							for (const peer of members) {
+								const peerAddr = peer.address.toUpperCase();
+								if (peerAddr === address || (peer.role !== 'controller' && peer.role !== 'both')) continue;
+								try {
+									await writeDeviceLink(plm, address, peerAddr, peer.button || 1, false, sm.onLevel ?? 100, sm.rampRate ?? 31, btn);
+									linksWritten++;
+								} catch (e: any) {
+									errors.push(`Scene ${sc.group} resp<-${peerAddr}: ${e?.message || 'failed'}`);
+								}
+							}
+						}
+					}
+				}
+
+				// 3. Re-apply cached operating flags and extended config
+				try {
+					const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+					const caps = getDeviceCapabilities(existing.cat, existing.subcat, existing.description || existing.model);
+					const toApply: Record<string, any> = {};
+					for (const k of caps.operatingFlags) {
+						if (existing.config && existing.config[k] !== undefined) toApply[k] = existing.config[k];
+					}
+					for (const k of caps.extendedProperties) {
+						if (existing.extendedConfig && existing.extendedConfig[k] !== undefined) toApply[k] = existing.extendedConfig[k];
+					}
+					if (Object.keys(toApply).length > 0) {
+						await applyDeviceSettingsOnHardware(device, toApply);
+						settingsWritten = Object.keys(toApply).length;
+					}
+				} catch (e: any) {
+					errors.push(`Settings restore: ${e?.message || 'failed'}`);
+				}
+
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				const updated = await syncDeviceEepromUnlocked(RED, address);
+				return { ok: true, linksWritten, settingsWritten, errors, device: enrichDevice(updated) };
+			});
+			broadcastEvent('state-updated', { reason: 'device-restored', address });
+			res.json(report);
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Device restore failed' });
+		}
+	});
+
+	// Clear queued pending writes for a battery device
+	RED.httpAdmin.delete('/insteon-manager/api/devices/:address/pending-writes', (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const updated = store.upsertDevice(address, { pendingWrites: [] });
+		broadcastEvent('device-updated', updated);
+		res.json({ ok: true, device: enrichDevice(updated) });
+	});
+
+	// Delete a specific EEPROM link record from a device by its 2-byte memory address (e.g. "0FFF")
+	RED.httpAdmin.delete('/insteon-manager/api/devices/:address/links/:memAddr', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const memHex = (req.params.memAddr || '').replace(/^0x/i, '');
+		if (!/^[0-9a-fA-F]{4}$/.test(memHex)) {
+			res.status(400).json({ ok: false, error: 'Invalid EEPROM memory address (expected 4 hex chars like 0FFF)' });
+			return;
+		}
+		const memBytes: Byte[] = [parseInt(memHex.slice(0, 2), 16) as Byte, parseInt(memHex.slice(2, 4), 16) as Byte];
+		try {
+			const updated = await runPlmJob(`Deleting link ${memHex.toUpperCase()} on ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				await device.clearDatabaseRecord(memBytes, false);
+				return syncDeviceEepromUnlocked(RED, address);
+			});
+			res.json({ ok: true, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to delete device link' });
+		}
+	});
+
+	// Fast Ping / Identify (ID Request 0x10)
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/ping', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const updated = await runPlmJob(`Pinging ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const raw: any = await plm.queryDeviceInfo(addrBytes, 5000);
+				const full: any = PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+				const catHex = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
+				const subcatHex = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
+				const fwHex = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
+
+				return store.upsertDevice(address, {
+					online: true,
+					unlinked: false,
+					lastSeen: new Date().toISOString(),
+					model: full?.name || 'Unknown Device',
+					description: full?.description || `Cat ${catHex} / Subcat ${subcatHex}`,
+					cat: catHex,
+					subcat: subcatHex,
+					firmware: fwHex,
+					deviceClass: full?.class || 'InsteonDevice'
+				});
+			});
+
+			broadcastEvent('device-updated', updated);
+			res.json({ online: true, unlinked: false, device: updated });
+		} catch (err: any) {
+			const msg = err?.message || 'No response';
+			const isUnlinked = /not linked to this plm/i.test(msg);
+			const updated = store.upsertDevice(address, isUnlinked ? { online: true, unlinked: true } : { online: false });
+			broadcastEvent('device-updated', updated);
+			res.json({ online: isUnlinked, unlinked: isUnlinked, error: msg, device: updated });
+		}
+	});
+
+	// Full on-demand device EEPROM sync (info + config + links -> cached immediately)
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/sync', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const updated = await syncDeviceEeprom(RED, address);
+			res.json({ ok: true, device: updated });
+		} catch (err: any) {
+			const msg = err?.message || 'Device sync failed';
+			const isUnlinked = /not linked to this plm/i.test(msg);
+			const updated = store.upsertDevice(address, isUnlinked ? { online: true, unlinked: true } : { online: false });
+			broadcastEvent('device-updated', updated);
+			res.status(500).json({ ok: false, unlinked: isUnlinked, error: msg, device: enrichDevice(updated) });
+		}
+	});
+
+	// Write device-specific EEPROM preferences / settings
+	RED.httpAdmin.put('/insteon-manager/api/devices/:address/settings', jsonBody, async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const settings = req.body?.settings || {};
+		const keys = Object.keys(settings);
+		if (keys.length === 0) {
+			res.json({ ok: true, unchanged: true, device: store.getState().devices[address] });
+			return;
+		}
+		const existing = store.getState().devices[address];
+		const caps = getDeviceCapabilities(existing?.cat, existing?.subcat, existing?.description || existing?.model);
+		const allowedKeys = new Set([...caps.operatingFlags, ...caps.extendedProperties]);
+		const invalidKeys = keys.filter(k => !allowedKeys.has(k));
+		if (invalidKeys.length > 0) {
+			res.status(400).json({
+				ok: false,
+				error: `Unsupported setting(s) for ${caps.label}: ${invalidKeys.join(', ')}`
+			});
+			return;
+		}
+		const queueIfSleeping = !!req.body?.queueIfSleeping;
+		if (queueIfSleeping && caps.controls.batteryPowered) {
+			const prevQueue = Array.isArray(existing?.pendingWrites) ? existing.pendingWrites : [];
+			const item = {
+				id: `pw-${Date.now()}`,
+				kind: 'settings' as const,
+				settings,
+				queuedAt: new Date().toISOString()
+			};
+			const updated = store.upsertDevice(address, { pendingWrites: [...prevQueue, item] });
+			broadcastEvent('device-updated', updated);
+			res.json({ ok: true, queued: true, pendingCount: updated.pendingWrites?.length || 1, device: enrichDevice(updated) });
+			return;
+		}
+		try {
+			const updated = await runPlmJob(`Writing settings to ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+
+				await applyDeviceSettingsOnHardware(device, settings);
+
+				let config: any = undefined;
+				let extendedConfig: any = undefined;
+				try { config = await device?.readConfig(); } catch {}
+				try { extendedConfig = await device?.readExtendedConfig(); } catch {}
+
+				return store.upsertDevice(address, {
+					online: true,
+					lastSeen: new Date().toISOString(),
+					lastSynced: new Date().toISOString(),
+					...(settings.keypad8Button !== undefined ? { keypadMode: settings.keypad8Button ? 8 : 6 } : {}),
+					...(config ? { config } : {}),
+					...(extendedConfig ? { extendedConfig } : {})
+				});
+			});
+
+			broadcastEvent('device-updated', updated);
+			res.json({ ok: true, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to write device settings' });
+		}
+	});
+
+	// Query actual live hardware state via Status Request (0x19 0x00, plus 0x19 0x01 for Dual-Outlet & I/O Linc)
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/status', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const { level, outletState, sensorState, updated } = await runPlmJob(`Querying status for ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const existingDev = store.getState().devices[address];
+				const caps = getDeviceCapabilities(existingDev?.cat, existingDev?.subcat, existingDev?.description || existingDev?.model);
+
+				const pkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+				const rawByte = typeof pkt?.cmd2 === 'number' ? pkt.cmd2 : 0;
+				const lvl = Math.round((rawByte / 255) * 100);
+
+				let outState: { top: boolean; bottom: boolean } | undefined = undefined;
+				let sensState: boolean | undefined = undefined;
+				if (caps.controls.dualOutlet) {
+					try {
+						const outPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+						const mask = Number(outPkt?.cmd2 ?? 0);
+						outState = { top: (mask & 0x01) !== 0, bottom: (mask & 0x02) !== 0 };
+					} catch {}
+				} else if (caps.controls.sensorInput) {
+					try {
+						const sensPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+						sensState = Number(sensPkt?.cmd2 ?? 0) > 0;
+					} catch {}
+				}
+
+				const dev = store.upsertDevice(address, {
+					online: true,
+					level: lvl,
+					...(outState ? { outletState: outState } : {}),
+					...(sensState !== undefined ? { sensorState: sensState } : {}),
+					stateUpdatedAt: new Date().toISOString(),
+					lastSeen: new Date().toISOString()
+				});
+				return { level: lvl, outletState: outState, sensorState: sensState, updated: dev };
+			});
+			broadcastEvent('device-updated', updated);
+			res.json({ ok: true, level, on: level > 0, outletState, sensorState, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Status query timed out' });
+		}
+	});
+
+	// Direct device command (on, off, fast-on, fast-off, dim, beep, brighten, dim-step, start-dim-up/down, stop-dim, outlet-top/bottom)
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/command', jsonBody, async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const { command, level } = req.body || {};
+		const pct = typeof level === 'number' ? Math.max(0, Math.min(100, level)) : 100;
+		const levelByte = Math.round((pct / 100) * 255) as Byte;
+
+		let cmd1: Byte = 0x11;
+		let cmd2: Byte = levelByte;
+		let newLevel: number | undefined = pct;
+		let outletTarget: { outlet: 1 | 2; on: boolean } | null = null;
+		switch (command) {
+			case 'on': cmd1 = 0x11; cmd2 = levelByte; newLevel = pct; break;
+			case 'off': cmd1 = 0x13; cmd2 = 0x00; newLevel = 0; break;
+			case 'fast-on': cmd1 = 0x12; cmd2 = levelByte; newLevel = pct; break;
+			case 'fast-off': cmd1 = 0x14; cmd2 = 0x00; newLevel = 0; break;
+			case 'dim': cmd1 = 0x11; cmd2 = levelByte; newLevel = pct; break;
+			case 'beep': cmd1 = 0x30; cmd2 = 0x00; newLevel = undefined; break;
+			case 'brighten': cmd1 = 0x15; cmd2 = 0x00; newLevel = undefined; break;
+			case 'dim-step': cmd1 = 0x16; cmd2 = 0x00; newLevel = undefined; break;
+			case 'start-dim-up': cmd1 = 0x17; cmd2 = 0x01; newLevel = undefined; break;
+			case 'start-dim-down': cmd1 = 0x17; cmd2 = 0x00; newLevel = undefined; break;
+			case 'stop-dim': cmd1 = 0x18; cmd2 = 0x00; newLevel = undefined; break;
+			case 'outlet-top-on': outletTarget = { outlet: 1, on: true }; newLevel = 100; break;
+			case 'outlet-top-off': outletTarget = { outlet: 1, on: false }; newLevel = 0; break;
+			case 'outlet-bottom-on': outletTarget = { outlet: 2, on: true }; newLevel = undefined; break;
+			case 'outlet-bottom-off': outletTarget = { outlet: 2, on: false }; newLevel = undefined; break;
+			default:
+				res.status(400).json({ ok: false, error: `Unknown command: ${command}` });
+				return;
+		}
+
+		try {
+			const updated = await runPlmJob(`Sending ${command} to ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const prev = store.getState().devices[address];
+				const patch: any = {
+					online: true,
+					lastSeen: new Date().toISOString()
+				};
+
+				if (outletTarget) {
+					const outCmd1: Byte = outletTarget.on ? 0x11 : 0x13;
+					const outCmd2: Byte = outletTarget.on ? 0xFF : 0x00;
+					if (outletTarget.outlet === 1) {
+						await plm.sendStandardCommand(addrBytes, outCmd1, outCmd2);
+					} else {
+						const ext: Byte[] = new Array(13).fill(0x00) as Byte[];
+						ext[0] = 0x02;
+						ext.push(InsteonDevice.calulateChecksum(outCmd1, outCmd2, ext));
+						await plm.sendExtendedCommand(addrBytes, outCmd1, outCmd2, ext);
+					}
+					const prevOut = prev?.outletState || { top: (prev?.level ?? 0) > 0, bottom: false };
+					patch.outletState = {
+						top: outletTarget.outlet === 1 ? outletTarget.on : prevOut.top,
+						bottom: outletTarget.outlet === 2 ? outletTarget.on : prevOut.bottom
+					};
+					if (outletTarget.outlet === 1) patch.level = outletTarget.on ? 100 : 0;
+					patch.stateUpdatedAt = new Date().toISOString();
+				} else {
+					await plm.sendStandardCommand(addrBytes, cmd1, cmd2);
+					if (newLevel !== undefined) {
+						patch.level = newLevel;
+						patch.stateUpdatedAt = new Date().toISOString();
+					} else if (command === 'brighten' || command === 'dim-step' || command === 'stop-dim') {
+						try {
+							const stPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+							if (stPkt && typeof stPkt.cmd2 === 'number') {
+								patch.level = Math.round((stPkt.cmd2 / 255) * 100);
+								patch.stateUpdatedAt = new Date().toISOString();
+							}
+						} catch {}
+					}
+				}
+				return store.upsertDevice(address, patch);
+			});
+			broadcastEvent('device-updated', updated);
+			res.json({ ok: true, command, level: updated.level, on: (updated.level ?? 0) > 0, device: enrichDevice(updated) });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Command failed' });
+		}
+	});
+
+	// Idempotent Add / Link Device
+	RED.httpAdmin.post('/insteon-manager/api/devices/add', jsonBody, async (req: Request, res: Response) => {
+		const rawAddress = (req.body?.address || '').trim().toUpperCase();
+		const existing = store.getState().devices[rawAddress];
+		const name = (req.body?.name || '').trim() || existing?.name || rawAddress;
+		const areaName = (req.body?.areaName || '').trim() || existing?.areaName || '';
+		const room = (req.body?.room || '').trim() || existing?.room || '';
+
+		if (!Utilities.validateAddress(rawAddress)) {
+			res.status(400).json({ ok: false, error: 'Invalid Insteon address (expected AA.BB.CC)' });
+			return;
+		}
+
+		try {
+			const { action, device } = await runPlmJob(`Linking & adding ${rawAddress}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(rawAddress) as Byte[];
+
+				// 1. Link FIRST if not already linked on Group 1 OR if device previously rejected this PLM (stale one-way link)
+				const currentLinks = await plm.syncLinks();
+				const hasGroup1Link = currentLinks.some((l: any) =>
+					Utilities.toAddressString(l.device).toUpperCase() === rawAddress && l.group === 1
+				);
+				let act = 'imported';
+				if (!hasGroup1Link || existing?.unlinked) {
+					await plm.linkDevice(addrBytes);
+					act = 'linked';
+					await new Promise(r => setTimeout(r, 1500));
+				}
+
+				// Save the user's chosen name/area/room immediately once linked so it is never lost
+				store.upsertDevice(rawAddress, { name, areaName, room, online: true, unlinked: false, lastSeen: new Date().toISOString() });
+
+				// 2. Now identify model via ID Request (0x10)
+				let full: any = undefined;
+				let catHex: string | undefined;
+				let subcatHex: string | undefined;
+				let fwHex: string | undefined;
+				try {
+					const raw: any = await plm.queryDeviceInfo(addrBytes, 6000);
+					full = PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+					catHex = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
+					subcatHex = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
+					fwHex = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
+				} catch {}
+
+				// 2b. Ensure reverse link (Device Controller G1 -> PLM Responder G1) so physical switch presses report to PLM
+				try {
+					const plmAddr = Utilities.toAddressString(plm.info.id);
+					const catByte = catHex ? (parseInt(catHex, 16) as Byte) : (0x01 as Byte);
+					const subcatByte = subcatHex ? (parseInt(subcatHex, 16) as Byte) : (0x00 as Byte);
+					const fwByte = fwHex ? (parseInt(fwHex, 16) as Byte) : (0x00 as Byte);
+					await plm.manageAllLinkRecord(
+						addrBytes,
+						0x01 as Byte,
+						AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+						AllLinkRecordType.Responder,
+						[catByte, subcatByte, fwByte]
+					);
+					await writeDeviceLink(plm, rawAddress, plmAddr, 1, true, 100, 31, 1);
+					await plm.syncLinks();
+				} catch {}
+
+				if (activeModemNode) {
+					syncPlmSnapshotToStore(RED, activeModemNode);
+				}
+
+				// 3. Save identified metadata to persistent store immediately
+				const dev = store.upsertDevice(rawAddress, {
+					name,
+					areaName,
+					room,
+					online: true,
+					unlinked: false,
+					lastSeen: new Date().toISOString(),
+					...(full ? { model: full.name, description: full.description, deviceClass: full.class } : {}),
+					...(catHex ? { cat: catHex } : {}),
+					...(subcatHex ? { subcat: subcatHex } : {}),
+					...(fwHex ? { firmware: fwHex } : {})
+				});
+				return { action: act, device: dev };
+			});
+
+			broadcastEvent('state-updated', { reason: 'device-added', address: rawAddress });
+			res.json({ ok: true, action, device });
+
+			// Kick off background EEPROM sync queued cleanly behind any active PLM work
+			setTimeout(() => {
+				syncDeviceEeprom(RED, rawAddress).catch(() => {});
+			}, 500);
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to add device' });
+		}
+	});
+
+	// Remove device (unlinks if online, always cleans PLM EEPROM & store)
+	RED.httpAdmin.delete('/insteon-manager/api/devices/:address', async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		try {
+			const deletedPlmLinks = await runPlmJob(`Removing ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+
+				// Try remote unlink if device responds
+				let online = false;
+				try {
+					await plm.queryDeviceInfo(addrBytes, 3000);
+					online = true;
+				} catch {}
+
+				if (online) {
+					try { await plm.unlinkDevice(addrBytes); } catch {}
+				}
+
+				// Remove all remaining PLM link records for this address
+				const currentLinks = await plm.syncLinks();
+				const matching = currentLinks.filter((l: any) => Utilities.toAddressString(l.device).toUpperCase() === address);
+				for (const link of matching) {
+					await plm.deleteLink(addrBytes, link.group, link.type);
+				}
+
+				await plm.syncLinks();
+				if (activeModemNode) {
+					syncPlmSnapshotToStore(RED, activeModemNode);
+				}
+				// Clean up any hidden keypad backlight dummy scenes belonging to this device
+				for (const sc of Object.values(store.getState().scenes || {})) {
+					if (sc.kind === 'keypad-backlight' && (sc.keypadAddress || '').toUpperCase() === address) {
+						store.deleteScene(sc.group);
+					}
+				}
+				store.deleteDevice(address);
+				return matching.length;
+			});
+
+			broadcastEvent('state-updated', { reason: 'device-removed', address });
+			res.json({ ok: true, deletedPlmLinks });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to remove device' });
+		}
+	});
+
+	// Export full backup JSON (portable format for backup/restore & ISY/Polisy converters)
+	RED.httpAdmin.get('/insteon-manager/api/backup/export', (_req: Request, res: Response) => {
+		const state = store.getState();
+		const plmAddr = (activeModemNode?.plm?.info?.id && activeModemNode.plm.info.id.some((b: number) => b !== 0))
+			? Utilities.toAddressString(activeModemNode.plm.info.id)
+			: (state.plm?.address || 'UNKNOWN');
+
+		const backup = {
+			format: 'insteon-manager-backup',
+			version: 1,
+			exportedAt: new Date().toISOString(),
+			sourcePlm: {
+				address: plmAddr,
+				firmware: state.plm?.firmware || null
+			},
+			areas: state.areas || [],
+			devices: state.devices || {},
+			scenes: state.scenes || {},
+			plmLinks: state.plm?.links || []
+		};
+
+		const dateTag = new Date().toISOString().slice(0, 10);
+		const safeAddr = plmAddr.replace(/[^A-Za-z0-9]/g, '');
+		res.setHeader('Content-Type', 'application/json');
+		res.setHeader('Content-Disposition', `attachment; filename="insteon-backup-${safeAddr}-${dateTag}.json"`);
+		res.send(JSON.stringify(backup, null, 2));
+	});
+
+	// Import / Restore backup (supports metadata-only, PLM EEPROM restore, and old-PLM -> new-PLM device migration)
+	RED.httpAdmin.post('/insteon-manager/api/backup/import', jsonBody, async (req: Request, res: Response) => {
+		const backup = req.body?.backup;
+		const restorePlmLinks = !!req.body?.restorePlmLinks;
+		const migrateDevices = !!req.body?.migrateDevices;
+		const oldPlmOverride = (req.body?.oldPlmAddress || '').trim().toUpperCase();
+
+		if (!backup || typeof backup !== 'object') {
+			res.status(400).json({ ok: false, error: 'Missing backup JSON payload' });
+			return;
+		}
+
+		const report: any = {
+			ok: true,
+			metadataRestored: { areas: 0, devices: 0, scenes: 0 },
+			plmLinksWritten: 0,
+			plmLinkErrors: [] as string[],
+			devicesMigrated: [] as string[],
+			devicesFailed: [] as Array<{ address: string; error: string }>
+		};
+
+		try {
+			// 1. Restore metadata (areas, devices, scenes) into persistent store
+			const backupAreas = Array.isArray(backup.areas) ? backup.areas : (Array.isArray(backup.floors) ? backup.floors : []);
+			if (backupAreas.length > 0) {
+				const existingIds = new Set(store.getState().areas.map(a => a.id));
+				for (const a of backupAreas) {
+					if (a && a.name && !existingIds.has(a.id)) {
+						store.addArea(a.name);
+						report.metadataRestored.areas++;
+					}
+				}
+			}
+
+			if (backup.devices && typeof backup.devices === 'object') {
+				for (const [addrKey, dev] of Object.entries<any>(backup.devices)) {
+					const addr = (dev?.address || addrKey || '').toUpperCase();
+					if (!Utilities.validateAddress(addr)) continue;
+					store.upsertDevice(addr, {
+						name: dev.name || addr,
+						areaName: dev.areaName ?? dev.floorName,
+						room: dev.room,
+						role: dev.role,
+						areaId: dev.areaId ?? dev.floorId ?? null,
+						x: dev.x ?? null,
+						y: dev.y ?? null,
+						notes: dev.notes,
+						...(dev.keypadMode === 6 || dev.keypadMode === 8 ? { keypadMode: dev.keypadMode } : {}),
+						...(dev.model ? { model: dev.model } : {}),
+						...(dev.description ? { description: dev.description } : {}),
+						...(dev.cat ? { cat: dev.cat } : {}),
+						...(dev.subcat ? { subcat: dev.subcat } : {}),
+						...(dev.firmware ? { firmware: dev.firmware } : {}),
+						...(dev.deviceClass ? { deviceClass: dev.deviceClass } : {})
+					});
+					report.metadataRestored.devices++;
+				}
+			}
+
+			if (backup.scenes && typeof backup.scenes === 'object') {
+				for (const [grpKey, sc] of Object.entries<any>(backup.scenes)) {
+					const g = Number(sc?.group ?? grpKey);
+					if (!isNaN(g) && g >= 2 && g <= 254) {
+						const scAreaName = sc?.areaName !== undefined ? sc.areaName : sc?.floorName;
+						store.upsertScene(g, sc?.name || `Scene ${g}`, Array.isArray(sc?.members) ? sc.members : [], {
+							...(scAreaName !== undefined ? { areaName: scAreaName } : {}),
+							...(sc?.room !== undefined ? { room: sc.room } : {}),
+							...(sc?.notes !== undefined ? { notes: sc.notes } : {}),
+							...(sc?.allowDiscreteBrightness !== undefined ? { allowDiscreteBrightness: !!sc.allowDiscreteBrightness } : {}),
+							...(sc?.hidden !== undefined ? { hidden: !!sc.hidden } : {}),
+							...(sc?.kind !== undefined ? { kind: sc.kind } : {}),
+							...(sc?.keypadAddress !== undefined ? { keypadAddress: String(sc.keypadAddress).toUpperCase() } : {}),
+							...(sc?.keypadButton !== undefined ? { keypadButton: Number(sc.keypadButton) } : {})
+						});
+						report.metadataRestored.scenes++;
+					}
+				}
+			}
+
+			// 2. Hardware Restore: Write PLM link database to the active PLM EEPROM
+			const plmLinks: any[] = Array.isArray(backup.plmLinks) ? backup.plmLinks : [];
+			if (restorePlmLinks || migrateDevices) {
+				await runPlmJob('Restoring backup to PLM & devices...', async () => {
+					const plm = getActivePlm();
+					const newPlmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+					const oldPlmAddr = (oldPlmOverride || backup.sourcePlm?.address || '').toUpperCase();
+
+					if (restorePlmLinks && plmLinks.length > 0) {
+						for (const l of plmLinks) {
+							const devAddr = String(l.device || '').toUpperCase();
+							if (!Utilities.validateAddress(devAddr)) continue;
+							try {
+								const addrBytes = Utilities.toAddressArray(devAddr) as Byte[];
+								const devMeta = store.getState().devices[devAddr];
+								const catByte = devMeta?.cat ? (parseInt(devMeta.cat, 16) as Byte) : (0x01 as Byte);
+								const subcatByte = devMeta?.subcat ? (parseInt(devMeta.subcat, 16) as Byte) : (0x00 as Byte);
+								const fwByte = devMeta?.firmware ? (parseInt(devMeta.firmware, 16) as Byte) : (0x00 as Byte);
+								const isCtrl = l.type === 1 || l.type === AllLinkRecordType.Controller;
+								const op = isCtrl
+									? AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd
+									: AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd;
+								const recType = isCtrl ? AllLinkRecordType.Controller : AllLinkRecordType.Responder;
+
+								await plm.manageAllLinkRecord(addrBytes, Number(l.group) as Byte, op, recType, [catByte, subcatByte, fwByte]);
+								report.plmLinksWritten++;
+							} catch (err: any) {
+								report.plmLinkErrors.push(`${devAddr} G${l.group}: ${err?.message || 'write failed'}`);
+							}
+						}
+						await plm.syncLinks();
+						if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+					}
+
+					// 3. Hardware Migration: Replace old PLM ID -> new PLM ID in each online device's EEPROM
+					if (migrateDevices) {
+						const uniqueDevices = new Set<string>();
+						for (const l of plmLinks) {
+							const a = String(l.device || '').toUpperCase();
+							if (Utilities.validateAddress(a)) uniqueDevices.add(a);
+						}
+						if (backup.devices && typeof backup.devices === 'object') {
+							for (const a of Object.keys(backup.devices)) {
+								const u = a.toUpperCase();
+								if (Utilities.validateAddress(u) && backup.devices[a]?.cat !== '0x03') uniqueDevices.add(u);
+							}
+						}
+
+						const newPlmBytes = Utilities.toAddressArray(newPlmAddr) as Byte[];
+
+						for (const devAddr of uniqueDevices) {
+							try {
+								const addrBytes = Utilities.toAddressArray(devAddr) as Byte[];
+								// Ensure the new PLM is authorized on i2cs devices first if not already responding
+								let device: any;
+								try {
+									device = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+								} catch {
+									await plm.linkDevice(addrBytes);
+									await new Promise(r => setTimeout(r, 1200));
+									device = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+								}
+
+								const devLinks: any[] = await device.syncLinks() ?? [];
+								let updatedAny = false;
+
+								// If migrating from a different PLM ID, rewrite all old PLM records in-place to the new PLM ID
+								if (oldPlmAddr && oldPlmAddr !== newPlmAddr && Utilities.validateAddress(oldPlmAddr)) {
+									const oldRecords = devLinks.filter(l =>
+										l.Type?.active &&
+										Utilities.toAddressString(l.device).toUpperCase() === oldPlmAddr
+									);
+									for (const rec of oldRecords) {
+										await device.modifyDatabase(rec.address, {
+											group: rec.group as Byte,
+											device: newPlmBytes,
+											onLevel: rec.onLevel as Byte,
+											rampRate: rec.rampRate as Byte,
+											Type: {
+												active: true,
+												control: rec.Type.control ? AllLinkRecordType.Controller : AllLinkRecordType.Responder,
+												highWater: false
+											}
+										});
+										updatedAny = true;
+									}
+								}
+
+								// Also ensure every backup PLM link for this device has its counterpart in the device EEPROM
+								const expectedForDev = plmLinks.filter(l => String(l.device || '').toUpperCase() === devAddr);
+								if (!updatedAny && expectedForDev.length > 0) {
+									for (const l of expectedForDev) {
+										// If PLM is Controller (1), device must be Responder (false); if PLM is Responder (0), device must be Controller (true)
+										const devIsController = !(l.type === 1 || l.type === AllLinkRecordType.Controller);
+										await writeDeviceLink(plm, devAddr, newPlmAddr, Number(l.group), devIsController, 100, 31);
+									}
+								}
+
+								await syncDeviceEepromUnlocked(RED, devAddr);
+								report.devicesMigrated.push(devAddr);
+							} catch (err: any) {
+								report.devicesFailed.push({ address: devAddr, error: err?.message || 'Unreachable / timed out' });
+							}
+						}
+					}
+				});
+			}
+
+			broadcastEvent('state-updated', { reason: 'backup-restored' });
+			res.json(report);
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Restore failed', report });
+		}
+	});
+
+	// Sync PLM EEPROM link database
+	RED.httpAdmin.post('/insteon-manager/api/plm/sync', async (_req: Request, res: Response) => {
+		try {
+			await runPlmJob('Syncing PLM link database...', async () => {
+				const plm = getActivePlm();
+				await plm.syncLinks();
+				if (activeModemNode) {
+					syncPlmSnapshotToStore(RED, activeModemNode);
+				}
+			});
+			res.json({ ok: true, state: store.getState() });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'PLM sync failed' });
+		}
+	});
+
+	// Deduplicate identical (device, group, type) link records in PLM EEPROM
+	RED.httpAdmin.post('/insteon-manager/api/plm/dedupe', async (_req: Request, res: Response) => {
+		try {
+			const removed = await runPlmJob('Cleaning duplicate PLM links...', async () => {
+				const plm = getActivePlm();
+				const links = await plm.syncLinks();
+				const seen = new Set<string>();
+				const duplicates: any[] = [];
+
+				for (const l of links) {
+					const key = `${Utilities.toAddressString(l.device)}:${l.group}:${l.type}`;
+					if (seen.has(key)) {
+						duplicates.push(l);
+					} else {
+						seen.add(key);
+					}
+				}
+
+				for (const dup of duplicates) {
+					await plm.deleteLink(dup.device, dup.group, dup.type);
+				}
+
+				await plm.syncLinks();
+				if (activeModemNode) {
+					syncPlmSnapshotToStore(RED, activeModemNode);
+				}
+				return duplicates.length;
+			});
+			res.json({ ok: true, removed, state: store.getState() });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Dedupe failed' });
+		}
+	});
+
+/* Helper: delete all active links on a device matching (foreignAddress, group) */
+async function deleteDeviceLinksForGroup(plm: PLM, targetAddress: string, foreignAddress: string, group: number): Promise<void> {
+	const addrBytes = Utilities.toAddressArray(targetAddress) as Byte[];
+	const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+	const links: any[] = await device.syncLinks() ?? [];
+	const targetForeign = foreignAddress.toUpperCase();
+	const matches = links.filter(l =>
+		l.Type?.active &&
+		Utilities.toAddressString(l.device).toUpperCase() === targetForeign &&
+		l.group === group
+	);
+	for (const m of matches) {
+		await device.clearDatabaseRecord(m.address, false);
+	}
+}
+
+/* Helper: discover adoptable scenes from cached device EEPROM links (zero powerline traffic) */
+function discoverAdoptableScenes(store: InsteonManagerStore) {
+	const state = store.getState();
+	const plmAddr = (state.plm?.address || '').toUpperCase();
+	const devices = state.devices || {};
+	const discovered: any[] = [];
+
+	// Build a set of member-address signatures for every scene already managed on this PLM
+	const existingMemberSets = new Set<string>();
+	for (const sc of Object.values(state.scenes || {})) {
+		const addrs = (sc.members && sc.members.length > 0)
+			? sc.members.map(m => m.address.toUpperCase())
+			: (state.plm?.links || []).filter(l => l.group === sc.group).map(l => l.device.toUpperCase());
+		const uniqueSorted = [...new Set(addrs)].sort();
+		if (uniqueSorted.length >= 2) {
+			existingMemberSets.add(uniqueSorted.join(','));
+		}
+	}
+
+	const inferMemberLocation = (memberAddrs: string[]) => {
+		const areas = new Set<string>();
+		const rooms = new Set<string>();
+		for (const a of memberAddrs) {
+			const d = devices[a];
+			if (!d) continue;
+			const areaObj = (state.areas || []).find(ar => ar.id === d.areaId);
+			const aLabel = (d.areaName || areaObj?.name || '').trim();
+			const rLabel = (d.room || '').trim();
+			if (aLabel) areas.add(aLabel);
+			if (rLabel) rooms.add(rLabel);
+		}
+		return {
+			suggestedAreaName: areas.size === 1 ? [...areas][0] : '',
+			suggestedRoom: rooms.size === 1 ? [...rooms][0] : ''
+		};
+	};
+
+	// 1. Discover cross-linked device-to-device clusters (e.g. 3-way / 4-way switch pairs on Group 1)
+	const adj = new Map<string, Set<string>>();
+	const edgeInfo = new Map<string, { onLevel: number; rampRate: number; isController: boolean }>();
+
+	for (const [addr, dev] of Object.entries(devices)) {
+		if (dev?.cat === '0x03') continue; // Exclude external PLMs/Hubs from 3-way switch clustering
+		for (const l of (dev.links || [])) {
+			if (!l.Type?.active || l.group !== 1) continue;
+			const peer = (l.deviceAddress || '').toUpperCase();
+			if (!peer || peer === '00.00.00' || peer === plmAddr || peer === addr) continue;
+			if (!devices[peer] || devices[peer]?.cat === '0x03') continue;
+			if (!adj.has(addr)) adj.set(addr, new Set());
+			if (!adj.has(peer)) adj.set(peer, new Set());
+			adj.get(addr)!.add(peer);
+			adj.get(peer)!.add(addr);
+			if (!l.Type.control) {
+				edgeInfo.set(addr, {
+					onLevel: typeof l.onLevel === 'number' ? Math.round((l.onLevel / 255) * 100) : 100,
+					rampRate: typeof l.rampRate === 'number' ? l.rampRate : 31,
+					isController: false
+				});
+			}
+		}
+	}
+
+	const visited = new Set<string>();
+	for (const start of adj.keys()) {
+		if (visited.has(start)) continue;
+		const comp: string[] = [];
+		const q = [start];
+		visited.add(start);
+		while (q.length) {
+			const cur = q.shift()!;
+			comp.push(cur);
+			for (const nxt of (adj.get(cur) || [])) {
+				if (!visited.has(nxt)) { visited.add(nxt); q.push(nxt); }
+			}
+		}
+		if (comp.length >= 2) {
+			const compSorted = [...comp].sort();
+			if (existingMemberSets.has(compSorted.join(','))) continue;
+			const members: SceneMember[] = compSorted.map(a => {
+				const d = devices[a];
+				const info = edgeInfo.get(a);
+				const hasCtrl = (d.links || []).some((l: any) => l.Type?.active && l.Type?.control && l.group === 1 && comp.includes((l.deviceAddress || '').toUpperCase()));
+				const hasResp = (d.links || []).some((l: any) => l.Type?.active && !l.Type?.control && l.group === 1 && comp.includes((l.deviceAddress || '').toUpperCase()));
+				return {
+					address: a,
+					role: (hasCtrl && hasResp) ? 'both' : hasCtrl ? 'controller' : 'responder',
+					onLevel: info?.onLevel ?? 100,
+					rampRate: info?.rampRate ?? 31
+				};
+			});
+			const names = comp.map(a => devices[a]?.name || a);
+			const loc = inferMemberLocation(comp);
+			discovered.push({
+				id: `3way-${comp.join('-')}`,
+				kind: '3-way',
+				suggestedName: `${names[0]} (3-Way)`,
+				...loc,
+				sourceLabel: 'Cross-linked switches (Group 1)',
+				members
+			});
+		}
+	}
+
+	// 2. Discover shared external-hub scenes (Group > 1 where >= 2 managed devices respond to the same external hub/group)
+	const extGroups = new Map<string, { hub: string; group: number; members: SceneMember[] }>();
+	for (const [addr, dev] of Object.entries(devices)) {
+		for (const l of (dev.links || [])) {
+			if (!l.Type?.active || l.group <= 1 || l.Type?.control) continue;
+			const hub = (l.deviceAddress || '').toUpperCase();
+			if (!hub || hub === '00.00.00' || hub === plmAddr) continue;
+			const key = `${hub}:${l.group}`;
+			if (!extGroups.has(key)) extGroups.set(key, { hub, group: l.group, members: [] });
+			const entry = extGroups.get(key)!;
+			if (!entry.members.some(m => m.address === addr)) {
+				entry.members.push({
+					address: addr,
+					role: 'responder',
+					onLevel: typeof l.onLevel === 'number' ? Math.round((l.onLevel / 255) * 100) : 100,
+					rampRate: typeof l.rampRate === 'number' ? l.rampRate : 31
+				});
+			}
+		}
+	}
+
+	for (const [key, entry] of extGroups.entries()) {
+		if (entry.members.length >= 2) {
+			const extAddrKey = entry.members.map(m => m.address.toUpperCase()).sort().join(',');
+			if (state.scenes[String(entry.group)] || existingMemberSets.has(extAddrKey)) continue;
+			// If an existing 3-way cluster has the exact same member set (e.g. ISY994i 3-way scene = G1 cross-links + PLM scene group),
+			// merge them into one card instead of showing a duplicate!
+			const matching3Way = discovered.find(d =>
+				d.kind === '3-way' &&
+				d.members.map((m: any) => m.address).sort().join(',') === extAddrKey
+			);
+			if (matching3Way) {
+				matching3Way.suggestedGroup = entry.group;
+				matching3Way.sourceLabel = `3-Way cross-link + External Hub ${entry.hub} · Group ${entry.group}`;
+				continue;
+			}
+			const loc = inferMemberLocation(entry.members.map(m => m.address));
+			discovered.push({
+				id: `ext-${key}`,
+				kind: 'external-scene',
+				suggestedGroup: entry.group,
+				suggestedName: `Scene ${entry.group}`,
+				...loc,
+				sourceLabel: `External Hub ${entry.hub} · Group ${entry.group}`,
+				members: entry.members
+			});
+		}
+	}
+
+	return discovered;
+}
+
+	// Scene discovery, CRUD, EEPROM link programming & trigger
+	RED.httpAdmin.get('/insteon-manager/api/scenes/discover', (_req: Request, res: Response) => {
+		res.json({
+			nextGroup: store.getNextAvailableSceneGroup(),
+			discovered: discoverAdoptableScenes(store)
+		});
+	});
+
+	// Create hidden dummy scene(s) to control KeypadLinc secondary button backlights
+	RED.httpAdmin.post('/insteon-manager/api/devices/:address/keypad-backlights', jsonBody, async (req: Request, res: Response) => {
+		const address = req.params.address.toUpperCase();
+		const devMeta = store.getState().devices[address];
+		if (!devMeta) {
+			res.status(404).json({ ok: false, error: `Device ${address} not found` });
+			return;
+		}
+
+		const rawButtons: Array<{ button: number; label?: string }> = Array.isArray(req.body?.buttons)
+			? req.body.buttons
+			: (req.body?.button !== undefined ? [{ button: Number(req.body.button), label: req.body?.label }] : []);
+
+		const buttons = rawButtons
+			.map(b => ({ button: Number(b?.button), label: (b?.label || '').trim() }))
+			.filter(b => Number.isInteger(b.button) && b.button >= 2 && b.button <= 8);
+
+		if (buttons.length === 0) {
+			res.status(400).json({ ok: false, error: 'Provide at least one valid keypad button (2..8)' });
+			return;
+		}
+
+		try {
+			const created = await runPlmJob(`Creating backlight scene(s) for ${address}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id);
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				const catByte = devMeta.cat ? (parseInt(devMeta.cat, 16) as Byte) : (0x01 as Byte);
+				const subcatByte = devMeta.subcat ? (parseInt(devMeta.subcat, 16) as Byte) : (0x00 as Byte);
+				const fwByte = devMeta.firmware ? (parseInt(devMeta.firmware, 16) as Byte) : (0x00 as Byte);
+				const devName = (devMeta.name && devMeta.name !== address) ? devMeta.name : address;
+				const areaObj = (store.getState().areas || []).find(a => a.id === devMeta.areaId);
+				const areaName = (devMeta.areaName || areaObj?.name || '').trim();
+				const room = (devMeta.room || '').trim();
+
+				const results: any[] = [];
+				for (const item of buttons) {
+					const already = Object.values(store.getState().scenes || {}).find(sc =>
+						sc.kind === 'keypad-backlight' &&
+						(sc.keypadAddress || '').toUpperCase() === address &&
+						Number(sc.keypadButton) === item.button
+					);
+					if (already) {
+						results.push(already);
+						continue;
+					}
+
+					const group = store.getNextAvailableSceneGroup();
+					const btnLabel = item.label || `Button ${item.button}`;
+					const sceneName = `${devName} · ${btnLabel} Backlight`;
+					const member: SceneMember = {
+						address,
+						role: 'responder',
+						onLevel: 100,
+						rampRate: 31,
+						button: item.button
+					};
+
+					await plm.manageAllLinkRecord(
+						addrBytes,
+						group as Byte,
+						AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd,
+						AllLinkRecordType.Controller,
+						[catByte, subcatByte, fwByte]
+					);
+					await writeDeviceLink(plm, address, plmAddr, group, false, 100, 31, item.button);
+
+					const sc = store.upsertScene(group, sceneName, [member], {
+						...(areaName ? { areaName } : {}),
+						...(room ? { room } : {}),
+						notes: `Dummy scene for ${devName} (${address}) ${btnLabel} LED backlight.`,
+						allowDiscreteBrightness: false,
+						hidden: true,
+						kind: 'keypad-backlight',
+						keypadAddress: address,
+						keypadButton: item.button
+					});
+					results.push(sc);
+				}
+
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				return results;
+			});
+
+			syncDeviceEeprom(RED, address).catch(() => {});
+			broadcastEvent('state-updated', { reason: 'keypad-backlights-created', address });
+			res.json({ ok: true, scenes: created });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to create keypad backlight scene' });
+		}
+	});
+
+	RED.httpAdmin.post('/insteon-manager/api/scenes', jsonBody, async (req: Request, res: Response) => {
+		const name = (req.body?.name || '').trim();
+		const requestedGroup = req.body?.group ? parseInt(req.body.group, 10) : store.getNextAvailableSceneGroup();
+		const members: SceneMember[] = Array.isArray(req.body?.members) ? req.body.members : [];
+		const meta: {
+			areaName?: string;
+			room?: string;
+			notes?: string;
+			allowDiscreteBrightness?: boolean;
+			hidden?: boolean;
+			kind?: 'scene' | 'keypad-backlight';
+			keypadAddress?: string;
+			keypadButton?: number;
+		} = {};
+		if (req.body?.areaName !== undefined) meta.areaName = String(req.body.areaName).trim();
+		if (req.body?.room !== undefined) meta.room = String(req.body.room).trim();
+		if (req.body?.notes !== undefined) meta.notes = String(req.body.notes);
+		if (req.body?.allowDiscreteBrightness !== undefined) meta.allowDiscreteBrightness = !!req.body.allowDiscreteBrightness;
+		if (req.body?.hidden !== undefined) meta.hidden = !!req.body.hidden;
+		if (req.body?.kind !== undefined) meta.kind = req.body.kind;
+		if (req.body?.keypadAddress !== undefined) meta.keypadAddress = String(req.body.keypadAddress).toUpperCase();
+		if (req.body?.keypadButton !== undefined) meta.keypadButton = Number(req.body.keypadButton);
+
+		if (isNaN(requestedGroup) || requestedGroup < 2 || requestedGroup > 254) {
+			res.status(400).json({ ok: false, error: 'Scene group must be between 2 and 254' });
+			return;
+		}
+		if (members.length === 0) {
+			res.status(400).json({ ok: false, error: 'Add at least one device to the scene' });
+			return;
+		}
+
+		try {
+			const { scene, touched } = await runPlmJob(`Creating scene ${requestedGroup}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id);
+				const touchedSet = new Set<string>();
+				const writtenPlmAddrs: Byte[][] = [];
+
+				try {
+					for (const m of members) {
+						const addr = m.address.toUpperCase();
+						const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+						const devMeta = store.getState().devices[addr];
+						const catByte = devMeta?.cat ? (parseInt(devMeta.cat, 16) as Byte) : (0x01 as Byte);
+						const subcatByte = devMeta?.subcat ? (parseInt(devMeta.subcat, 16) as Byte) : (0x00 as Byte);
+						const fwByte = devMeta?.firmware ? (parseInt(devMeta.firmware, 16) as Byte) : (0x00 as Byte);
+
+						await plm.manageAllLinkRecord(
+							addrBytes,
+							requestedGroup as Byte,
+							AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd,
+							AllLinkRecordType.Controller,
+							[catByte, subcatByte, fwByte]
+						);
+						writtenPlmAddrs.push(addrBytes);
+						await writeDeviceLink(plm, addr, plmAddr, requestedGroup, false, m.onLevel ?? 100, m.rampRate ?? 31, m.button || 1);
+						touchedSet.add(addr);
+					}
+
+					const controllers = members.filter(m => m.role === 'controller' || m.role === 'both');
+					const responders = members.filter(m => m.role === 'responder' || m.role === 'both');
+					// Ensure every controller reports physical presses to the PLM (Device Controller -> PLM Responder)
+					for (const ctrl of controllers) {
+						const ctrlAddr = ctrl.address.toUpperCase();
+						const ctrlBtn = ctrl.button || 1;
+						const ctrlBytes = Utilities.toAddressArray(ctrlAddr) as Byte[];
+						const ctrlMeta = store.getState().devices[ctrlAddr];
+						const cCat = ctrlMeta?.cat ? (parseInt(ctrlMeta.cat, 16) as Byte) : (0x01 as Byte);
+						const cSub = ctrlMeta?.subcat ? (parseInt(ctrlMeta.subcat, 16) as Byte) : (0x00 as Byte);
+						const cFw = ctrlMeta?.firmware ? (parseInt(ctrlMeta.firmware, 16) as Byte) : (0x00 as Byte);
+						await plm.manageAllLinkRecord(
+							ctrlBytes,
+							ctrlBtn as Byte,
+							AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+							AllLinkRecordType.Responder,
+							[cCat, cSub, cFw]
+						);
+						await writeDeviceLink(plm, ctrlAddr, plmAddr, ctrlBtn, true, 100, 31, ctrlBtn);
+						touchedSet.add(ctrlAddr);
+					}
+					for (const ctrl of controllers) {
+						for (const resp of responders) {
+							if (ctrl.address.toUpperCase() === resp.address.toUpperCase()) continue;
+							const ctrlBtn = ctrl.button || 1;
+							const respBtn = resp.button || 1;
+							await writeDeviceLink(plm, ctrl.address.toUpperCase(), resp.address.toUpperCase(), ctrlBtn, true, 100, 31, ctrlBtn);
+							await writeDeviceLink(plm, resp.address.toUpperCase(), ctrl.address.toUpperCase(), ctrlBtn, false, resp.onLevel ?? 100, resp.rampRate ?? 31, respBtn);
+							touchedSet.add(ctrl.address.toUpperCase());
+							touchedSet.add(resp.address.toUpperCase());
+						}
+					}
+				} catch (writeErr) {
+					// Roll back partially written PLM links so failed scene creation never leaves orphan "Scene N" entries
+					for (const ab of writtenPlmAddrs) {
+						try { await plm.deleteLink(ab, requestedGroup as Byte, AllLinkRecordType.Controller); } catch {}
+					}
+					try {
+						await plm.syncLinks();
+						if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+					} catch {}
+					throw writeErr;
+				}
+
+				const sc = store.upsertScene(requestedGroup, name || `Scene ${requestedGroup}`, members, meta);
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				return { scene: sc, touched: touchedSet };
+			});
+
+			for (const a of touched) syncDeviceEeprom(RED, a).catch(() => {});
+
+			broadcastEvent('state-updated', { reason: 'scene-created', group: requestedGroup });
+			res.json({ ok: true, scene });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to create scene' });
+		}
+	});
+
+	RED.httpAdmin.put('/insteon-manager/api/scenes/:group', jsonBody, async (req: Request, res: Response) => {
+		const group = parseInt(req.params.group, 10);
+		if (isNaN(group) || group < 2 || group > 254) {
+			res.status(400).json({ ok: false, error: 'Invalid scene group' });
+			return;
+		}
+		const existing = store.getState().scenes[String(group)];
+		const name = (req.body?.name !== undefined ? String(req.body.name) : (existing?.name || `Scene ${group}`)).trim();
+		const newMembers: SceneMember[] | undefined = Array.isArray(req.body?.members) ? req.body.members : undefined;
+		const meta: { areaName?: string; room?: string; notes?: string; allowDiscreteBrightness?: boolean; hidden?: boolean } = {};
+		if (req.body?.areaName !== undefined) meta.areaName = String(req.body.areaName).trim();
+		if (req.body?.room !== undefined) meta.room = String(req.body.room).trim();
+		if (req.body?.notes !== undefined) meta.notes = String(req.body.notes);
+		if (req.body?.allowDiscreteBrightness !== undefined) meta.allowDiscreteBrightness = !!req.body.allowDiscreteBrightness;
+		if (req.body?.hidden !== undefined) meta.hidden = !!req.body.hidden;
+
+		if (!newMembers) {
+			const scene = store.upsertScene(group, name, undefined, meta);
+			broadcastEvent('state-updated', { reason: 'scene-updated', group });
+			res.json({ ok: true, scene });
+			return;
+		}
+
+		try {
+			const { scene, touched } = await runPlmJob(`Updating scene ${group}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id);
+				const prevLinks = (store.getState().plm?.links || []).filter(l => l.group === group);
+				const newAddrSet = new Set(newMembers.map(m => m.address.toUpperCase()));
+				const touchedSet = new Set<string>();
+
+				for (const oldLink of prevLinks) {
+					const oldAddr = oldLink.device.toUpperCase();
+					if (!newAddrSet.has(oldAddr)) {
+						await plm.deleteLink(oldAddr, group as Byte, oldLink.type as AllLinkRecordType);
+						try { await deleteDeviceLinksForGroup(plm, oldAddr, plmAddr, group); touchedSet.add(oldAddr); } catch {}
+					}
+				}
+
+				for (const m of newMembers) {
+					const addr = m.address.toUpperCase();
+					const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+					const devMeta = store.getState().devices[addr];
+					const catByte = devMeta?.cat ? (parseInt(devMeta.cat, 16) as Byte) : (0x01 as Byte);
+					const subcatByte = devMeta?.subcat ? (parseInt(devMeta.subcat, 16) as Byte) : (0x00 as Byte);
+					const fwByte = devMeta?.firmware ? (parseInt(devMeta.firmware, 16) as Byte) : (0x00 as Byte);
+
+					await plm.manageAllLinkRecord(
+						addrBytes,
+						group as Byte,
+						AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd,
+						AllLinkRecordType.Controller,
+						[catByte, subcatByte, fwByte]
+					);
+					await writeDeviceLink(plm, addr, plmAddr, group, false, m.onLevel ?? 100, m.rampRate ?? 31, m.button || 1);
+					touchedSet.add(addr);
+				}
+
+				const controllers = newMembers.filter(m => m.role === 'controller' || m.role === 'both');
+				const responders = newMembers.filter(m => m.role === 'responder' || m.role === 'both');
+				// Ensure every controller reports physical presses to the PLM (Device Controller -> PLM Responder)
+				for (const ctrl of controllers) {
+					const ctrlAddr = ctrl.address.toUpperCase();
+					const ctrlBtn = ctrl.button || 1;
+					const ctrlBytes = Utilities.toAddressArray(ctrlAddr) as Byte[];
+					const ctrlMeta = store.getState().devices[ctrlAddr];
+					const cCat = ctrlMeta?.cat ? (parseInt(ctrlMeta.cat, 16) as Byte) : (0x01 as Byte);
+					const cSub = ctrlMeta?.subcat ? (parseInt(ctrlMeta.subcat, 16) as Byte) : (0x00 as Byte);
+					const cFw = ctrlMeta?.firmware ? (parseInt(ctrlMeta.firmware, 16) as Byte) : (0x00 as Byte);
+					await plm.manageAllLinkRecord(
+						ctrlBytes,
+						ctrlBtn as Byte,
+						AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+						AllLinkRecordType.Responder,
+						[cCat, cSub, cFw]
+					);
+					await writeDeviceLink(plm, ctrlAddr, plmAddr, ctrlBtn, true, 100, 31, ctrlBtn);
+					touchedSet.add(ctrlAddr);
+				}
+				for (const ctrl of controllers) {
+					for (const resp of responders) {
+						if (ctrl.address.toUpperCase() === resp.address.toUpperCase()) continue;
+						const ctrlBtn = ctrl.button || 1;
+						const respBtn = resp.button || 1;
+						await writeDeviceLink(plm, ctrl.address.toUpperCase(), resp.address.toUpperCase(), ctrlBtn, true, 100, 31, ctrlBtn);
+						await writeDeviceLink(plm, resp.address.toUpperCase(), ctrl.address.toUpperCase(), ctrlBtn, false, resp.onLevel ?? 100, resp.rampRate ?? 31, respBtn);
+						touchedSet.add(ctrl.address.toUpperCase());
+						touchedSet.add(resp.address.toUpperCase());
+					}
+				}
+
+				const sc = store.upsertScene(group, name, newMembers, meta);
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				return { scene: sc, touched: touchedSet };
+			});
+
+			for (const a of touched) syncDeviceEeprom(RED, a).catch(() => {});
+
+			broadcastEvent('state-updated', { reason: 'scene-updated', group });
+			res.json({ ok: true, scene });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to update scene' });
+		}
+	});
+
+	RED.httpAdmin.delete('/insteon-manager/api/scenes/:group', async (req: Request, res: Response) => {
+		const group = parseInt(req.params.group, 10);
+		if (isNaN(group) || group < 2 || group > 254) {
+			res.status(400).json({ ok: false, error: 'Invalid scene group' });
+			return;
+		}
+		try {
+			const { deletedLinks, touched } = await runPlmJob(`Deleting scene ${group}...`, async () => {
+				const plm = getActivePlm();
+				const plmAddr = Utilities.toAddressString(plm.info.id);
+				const currentLinks = await plm.syncLinks();
+				const matching = currentLinks.filter((l: any) => l.group === group);
+				const touchedSet = new Set<string>();
+
+				for (const l of matching) {
+					const devAddr = Utilities.toAddressString(l.device).toUpperCase();
+					await plm.deleteLink(l.device, l.group, l.type);
+					// Only attempt remote EEPROM cleanup if the device isn't already known offline
+					const devMeta = store.getState().devices[devAddr];
+					if (devMeta?.online !== false) {
+						try {
+							await deleteDeviceLinksForGroup(plm, devAddr, plmAddr, group);
+							touchedSet.add(devAddr);
+						} catch {}
+					}
+				}
+
+				store.deleteScene(group);
+				await plm.syncLinks();
+				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+				return { deletedLinks: matching.length, touched: touchedSet };
+			});
+
+			for (const a of touched) syncDeviceEeprom(RED, a).catch(() => {});
+
+			broadcastEvent('state-updated', { reason: 'scene-deleted', group });
+			res.json({ ok: true, deletedLinks });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Failed to delete scene' });
+		}
+	});
+
+	RED.httpAdmin.post('/insteon-manager/api/scenes/:group/command', jsonBody, async (req: Request, res: Response) => {
+		const group = parseInt(req.params.group, 10) as Byte;
+		if (isNaN(group) || group < 2 || group > 254) {
+			res.status(400).json({ ok: false, error: 'Invalid scene group' });
+			return;
+		}
+		const hasLevel = req.body?.level !== undefined && req.body?.level !== null && req.body?.level !== '';
+		const rawLevel = hasLevel ? Number(req.body.level) : undefined;
+		if (hasLevel && (rawLevel === undefined || !Number.isFinite(rawLevel))) {
+			res.status(400).json({ ok: false, error: 'Invalid brightness level (expected 0-100)' });
+			return;
+		}
+		const fast = !!req.body?.fast;
+		const status = req.body?.status === 'off' ? 'off' : 'on';
+
+		try {
+			const result = await executeSceneCommand(RED, getActivePlm(), group, {
+				status: hasLevel ? undefined : status,
+				level: rawLevel,
+				fast
+			});
+			res.json({ ok: true, group, ...result });
+		} catch (err: any) {
+			const statusCode = err?.statusCode || 500;
+			res.status(statusCode).json({ ok: false, error: err?.message || 'Scene command failed' });
+		}
+	});
+
+	// Area maps CRUD
+	RED.httpAdmin.post('/insteon-manager/api/areas', jsonBody, (req: Request, res: Response) => {
+		const area = store.addArea(req.body?.name || 'New Area', req.body?.imageDataUrl);
+		broadcastEvent('state-updated', { reason: 'area-added' });
+		res.json(area);
+	});
+
+	RED.httpAdmin.put('/insteon-manager/api/areas/:id', jsonBody, (req: Request, res: Response) => {
+		const area = store.updateArea(req.params.id, {
+			name: req.body?.name,
+			imageDataUrl: req.body?.imageDataUrl
+		});
+		if (!area) {
+			res.status(404).json({ ok: false, error: 'Area not found' });
+			return;
+		}
+		broadcastEvent('state-updated', { reason: 'area-updated' });
+		res.json(area);
+	});
+
+	RED.httpAdmin.delete('/insteon-manager/api/areas/:id', (req: Request, res: Response) => {
+		const ok = store.deleteArea(req.params.id);
+		if (!ok) {
+			res.status(400).json({ ok: false, error: 'Cannot delete the last remaining area' });
+			return;
+		}
+		broadcastEvent('state-updated', { reason: 'area-deleted' });
+		res.json({ ok: true });
+	});
+}

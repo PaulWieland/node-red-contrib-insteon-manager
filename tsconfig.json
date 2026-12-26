@@ -7,21 +7,20 @@
 		"rootDir": "./src",
 		"outDir": "dist",
 
-		"target": "es2015",
+		"target": "es2020",
 		"esModuleInterop": true,
+		"resolveJsonModule": true,
 
 		"strict": true,
 		// "noImplicitAny": true,
 		"removeComments": true,
 		"preserveConstEnums": true,
-		"sourceMap": true
+		"sourceMap": true,
+		"skipLibCheck": true
 
 
 	},
 	"include": [
 		"./src/**/*"
-	],
-	"references": [
-		{ "path": "../insteon-plm" }
 	]
 }

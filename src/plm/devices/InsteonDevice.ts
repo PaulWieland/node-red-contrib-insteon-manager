@@ -1,0 +1,762 @@
+//#region Libraries
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+import { EventEmitter2 } from 'eventemitter2';
+import { Byte, PacketID, Packet, MessageSubtype, AllLinkRecordType } from 'insteon-packet-parser'
+import PowerLincModem from '../PowerLincModem';
+import { toHex, toAddressString } from '../utils';
+import { Device } from '../typings/Device';
+//#endregion
+
+//#region Interfaces
+
+export interface DeviceCommandTask {
+	cmd1: Byte;
+	cmd2: Byte;
+	flags?: Byte;
+	extendedData?: Byte[];
+}
+export interface DeviceInfo {
+	cat: Byte;
+	subcat: Byte;
+	firmware: Byte;
+	hardware: Byte;
+}
+export interface DeviceOptions {
+	debug: boolean;
+	syncInfo?: boolean;
+	syncLinks?: boolean;
+	cache?: DeviceCache;
+}
+export interface DeviceCache {
+	info: Device;
+	links: DeviceLinkRecord[];
+}
+export interface DeviceLinkRecord {
+	address: Byte[];
+	type: Byte;
+	Type: {
+		active: boolean;
+		control: AllLinkRecordType;
+		smartHop: number;
+		highWater: boolean;
+	};
+	group: Byte;
+	device: Byte[];
+	onLevel: Byte;
+	rampRate: Byte;
+	data3?: Byte;
+}
+export interface DeviceLinkRecordOptions {
+	group: Byte;
+	device: Byte[];
+	onLevel: Byte;
+	rampRate: Byte;
+	data3?: Byte;
+	Type: {
+		active?: boolean;
+		control: AllLinkRecordType;
+		smartHop?: Byte;
+		highwater?: boolean;
+	}
+}
+
+//#endregion
+
+//#region Class for Insteon Devices
+export default class InsteonDevice extends EventEmitter2 {
+
+	//#region Private Variables
+
+	/* Class Info */
+	public address: Byte[];
+
+	/* Device Info */
+	public cat: Byte = 0x00;
+	public subcat: Byte = 0x00;
+	public firmware: Byte = 0x00;
+	public hardware: Byte = 0x00;
+	public links: DeviceLinkRecord[] = [];
+
+	/* Inernal Variables */
+	private modem: PowerLincModem;
+	private options: DeviceOptions = { debug: false };
+
+	//#endregion
+
+	//#region Constuctor
+	constructor(deviceID: Byte[], modem: PowerLincModem, options?: DeviceOptions){
+		super({ wildcard: true, delimiter: '::' });
+
+		/* Saving serialport */
+		this.modem = modem;
+
+		/* Saving options */
+		if(options)
+			this.options = options;
+
+		/* Setting up info */
+		this.address = deviceID;
+
+		/* Setting up packet rebroadcasting */
+		this.setupRebroadcast();
+
+		/* Setting up device events */
+		this.setupEvents();
+
+		/* Initalizing Device */
+		this.initalize();
+	}
+
+	public async initalize(){
+		// If a cache was provided, set the device's links and info to the cache data
+		if(this.options.cache){
+			this.cat = parseInt(this.options.cache.info.cat,16) as Byte;
+			this.subcat = parseInt(this.options.cache.info.subcat,16) as Byte;
+			// this.firmware = parsethis.options.cache.info.firmware;
+			// this.hardward = this.options.cache.info.hardward;
+
+			this.links = this.options.cache.links;
+		}
+
+		// Syncing data (will overwrite cached data)
+		if(this.options.syncInfo !== false)
+			await this.syncInfo();
+
+		if(this.options.syncLinks !== false)
+			await this.syncLinks();
+
+
+		/* Workaround to keep async function from emitting before
+		 * constuctor is done constucting
+		 */
+		await delay(0);
+
+		/* Emitting ready event */
+		this.emit('ready');
+	}
+
+	//#endregion
+
+	//#region Device Metadata
+
+	get addressString(){ return toAddressString(this.address); }
+
+	//#endregion
+
+	//#region Utility Method
+
+	public static calulateChecksum(cmd1: Byte, cmd2: Byte, extendedData: Byte[]): Byte{
+		// Summing bytes
+		let sum = [cmd1, cmd2, ...extendedData].reduce((acc, v) => (acc += v) as Byte, 0);
+
+		let lastByte = sum & 0xFF;
+
+		let compliment = -lastByte;
+
+		let sign2unsigned = (compliment >>> 0) & 0xFF;
+
+		return sign2unsigned as Byte;
+	}
+	//#endregion
+
+	//#region Insteon Send Methods
+
+	public sendInsteonCommand(cmd1: Byte, cmd2: Byte, extendedData?: Byte[], flags?: Byte): Promise<Packet.StandardMessageRecieved> {
+		return new Promise<Packet.StandardMessageRecieved>((resolve, reject) => {
+			let settled = false;
+			const eventPath = ['p', '*', MessageSubtype.ACKofDirectMessage.toString(16), '**'];
+			const cleanup = () => {
+				clearTimeout(timer);
+				this.removeListener(eventPath, onAck);
+			};
+			const onAck = (packet: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved) => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				packet.Flags.subtype === MessageSubtype.ACKofDirectMessage ? resolve(packet as Packet.StandardMessageRecieved) : reject(packet);
+			};
+			const timer = setTimeout(() => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error('No device ACK received within timeout'));
+			}, 10000);
+
+			this.once(eventPath, onAck);
+
+			const sendPromise = !!extendedData
+				? this.modem.sendExtendedCommand(this.address, cmd1, cmd2, extendedData, flags)
+				: this.modem.sendStandardCommand(this.address, cmd1, cmd2, flags);
+
+			sendPromise.then(sent => {
+				if(!sent && !settled){
+					settled = true;
+					cleanup();
+					reject(new Error('Modem rejected command'));
+				}
+			}).catch(err => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(err instanceof Error ? err : new Error(String(err || 'Command failed')));
+			});
+		});
+	}
+
+	//#endregion
+
+	//#region Device Sync
+
+	public async syncInfo(){
+		// Getting info from device
+		const info = await this.getDeviceInfo();
+
+		/* Saving device info */
+		this.cat = info.cat;
+		this.subcat = info.subcat;
+		this.firmware = info.firmware;
+		this.hardware = info.hardware;
+
+		// Returning device info
+		return info;
+	}
+
+	public async syncLinks(){
+		// Getting links from device
+		this.links = await this.getDatabase();
+
+		// Returning device links
+		return this.links;
+	}
+
+	//#endregion
+
+	//#region Higher Level Methods
+
+	// Reading entire database
+	public getDatabase = () =>
+	{
+		// TODO: Need to get one record at a time and look for ending record
+		return this.readDatabase([0x0F, 0xFF], 0x00);
+	}
+
+	// Get device info and parse info out of packet
+	public async getDeviceInfo(){
+
+		const data = await this.idRequest();
+
+		const deviceInfo: DeviceInfo = {
+			cat: data.to[0],
+			subcat: data.to[1],
+			firmware: data.to[2],
+			hardware: data.cmd2
+		};
+
+		return deviceInfo;
+	}
+
+	public async getFullDeviceInfo(){
+		const info = await this.getDeviceInfo();
+
+		return PowerLincModem.getFullDeviceInfo(info.cat, info.subcat, info.firmware);
+	}
+
+	public clearDatabaseRecord(address: Byte[], highwater: boolean = false){
+
+		return this.modifyDatabase(address, {
+			device: [0x00, 0x00, 0x00],
+			group: 0,
+			onLevel: 0,
+			rampRate: 0,
+			data3: 0,
+			Type: {
+				control: AllLinkRecordType.Responder,
+				active: false,
+				highwater,
+				smartHop: 0
+			}
+		});
+
+	}
+
+	//#endregion
+
+	//#region Raw Metadata Commands
+
+	public productDataRequest(): Promise<Packet.StandardMessageRecieved>{
+
+		// Setting up command
+		const cmd1 = 0x03;
+		const cmd2 = 0x00;
+
+		/* Sending command */
+		return this.sendInsteonCommand(cmd1, cmd2);
+	}
+
+	public getEngineVersion(): Promise<Packet.StandardMessageRecieved>{
+
+		// Setting up command
+		const cmd1 = 0x0D;
+		const cmd2 = 0x00;
+
+		/* Sending command */
+		return this.sendInsteonCommand(cmd1, cmd2);
+	}
+
+	public beep(duration: Byte = 0x00): Promise<Packet.StandardMessageRecieved>{
+		return this.sendInsteonCommand(0x30, duration);
+	}
+
+	public idRequest = () => new Promise<Packet.StandardMessageRecieved>((resolve, reject) => {
+		let settled = false;
+		const eventPath = ['p', PacketID.StandardMessageReceived.toString(16), MessageSubtype.BroadcastMessage.toString(16)];
+		const cleanup = () => {
+			clearTimeout(timer);
+			this.removeListener(eventPath, onBroadcast);
+		};
+		const onBroadcast = (data: Packet.StandardMessageRecieved) => {
+			if(settled) return;
+			settled = true;
+			cleanup();
+			resolve(data);
+		};
+		const timer = setTimeout(() => {
+			if(settled) return;
+			settled = true;
+			cleanup();
+			reject(new Error('ID Request timed out'));
+		}, 10000);
+
+		this.once(eventPath, onBroadcast);
+
+		const cmd1 = 0x10;
+		const cmd2 = 0x00;
+
+		this.sendInsteonCommand(cmd1, cmd2).catch(err => {
+			if(settled) return;
+			settled = true;
+			cleanup();
+			reject(err);
+		});
+	});
+
+	//#endregion
+
+	//#region Raw Commands
+
+	public ping(): Promise<Packet.StandardMessageRecieved>{
+
+		// Setting up command
+		const cmd1 = 0x0F;
+		const cmd2 = 0x00;
+
+		/* Sending command */
+		return this.sendInsteonCommand(cmd1, cmd2);
+	}
+
+	public statusRequest(type?: Byte): Promise<Packet.StandardMessageRecieved> {
+		return InsteonDevice.statusRequest(this.modem, this.address, type);
+	}
+
+	// TODO: NotImplimented
+	public allLinkRecall = () => { }
+
+	//#endregion
+
+	//#region Linking
+
+	public assignToGroup(group: Byte): Promise<Packet.StandardMessageRecieved> {
+
+		// Setting up command
+		const cmd1 = 0x01;
+		const cmd2 = group;
+
+		/* Sending command */
+		return this.sendInsteonCommand(cmd1, cmd2);
+	}
+
+	public deleteFromGroup(group: Byte): Promise<Packet.StandardMessageRecieved> {
+
+		// Setting up command
+		const cmd1 = 0x02;
+		const cmd2 = group;
+
+		/* Sending command */
+		return this.sendInsteonCommand(cmd1, cmd2);
+	}
+
+	public enterLinking(group?: Byte) {
+		return InsteonDevice.enterLinking(this.modem, this.address, group);
+	}
+
+	public enterUnlinking(group?: Byte) {
+		return InsteonDevice.enterUnlinking(this.modem, this.address, group);
+	}
+
+	public exitLinking() {
+		return InsteonDevice.exitLinking(this.modem, this.address);
+	}
+
+	//#endregion
+
+	//#region Database Commands
+
+	public readDatabase = (startAddress: Byte[], numberOfRecords: Byte) => new Promise<DeviceLinkRecord[]>((resolve, reject) => {
+		let settled = false;
+		const links: DeviceLinkRecord[] = [];
+		const seenAddresses = new Set<string>();
+		const dbRecordEvent = ['p', PacketID.ExtendedMessageReceived.toString(16), MessageSubtype.DirectMessage.toString(16)];
+
+		const cleanup = () => {
+			clearTimeout(timer);
+			this.removeListener(dbRecordEvent, handleDbRecordResponse);
+		};
+
+		let timer = setTimeout(() => {
+			if(settled) return;
+			settled = true;
+			cleanup();
+			reject(new Error('Timed out reading device database'));
+		}, 15000);
+
+		const handleDbRecordResponse = (data: Packet.ExtendedMessageRecieved) => {
+			if(settled) return;
+			const memKey = `${data.extendedData[2]}-${data.extendedData[3]}`;
+			if(seenAddresses.has(memKey)) return; // Ignore duplicate powerline/RF retransmissions of the same EEPROM slot
+			seenAddresses.add(memKey);
+
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error('Timed out waiting for next database record'));
+			}, 10000);
+
+			const type = data.extendedData[5];
+			const link: DeviceLinkRecord = {
+				address: [data.extendedData[2], data.extendedData[3]],
+				type,
+				Type: {
+					active: !!((type & 128) >> 7),
+					control: (type & 64) >> 6,
+					smartHop: (type & 24) >> 3,
+					highWater: !((type & 2) >> 1)
+				},
+				group: data.extendedData[6],
+				device: [data.extendedData[7], data.extendedData[8], data.extendedData[9]],
+				onLevel: data.extendedData[10],
+				rampRate: data.extendedData[11],
+				data3: data.extendedData[12]
+			};
+
+			if((numberOfRecords !== 0 && links.length - 1 === numberOfRecords) || link.Type.highWater){
+				settled = true;
+				cleanup();
+				links.push(link);
+				resolve(links);
+			}
+			else {
+				links.push(link);
+			}
+		};
+
+		this.on(dbRecordEvent, handleDbRecordResponse);
+
+		const cmd1 = 0x2F;
+		const cmd2 = 0x00;
+		const extendedData: Byte[] = [0x00, 0x00, startAddress[0], startAddress[1], numberOfRecords, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		extendedData.push(InsteonDevice.calulateChecksum(cmd1, cmd2, extendedData));
+
+		this.sendInsteonCommand(cmd1, cmd2, extendedData).catch(err => {
+			if(settled) return;
+			settled = true;
+			cleanup();
+			reject(err);
+		});
+	});
+
+	public modifyDatabase(address: Byte[], options: DeviceLinkRecordOptions){
+
+		// General Info
+		const group = options.group;
+		const device = options.device;
+		const onLevel = options.onLevel;
+		const rampRate = options.rampRate;
+		const data3 = (options.data3 ?? 0x00) as Byte;
+
+		// Flags
+		const active = options.Type.active ?? true;
+		const type = options.Type.control;
+		const smartHop = options.Type.smartHop ?? 3;
+		const highWater = options.Type.highwater ?? false;
+
+		// Creating flag bit
+		const flags = ((+active << 7) | (type << 6) | (1 << 5) | (smartHop << 3) | (+(!highWater) << 1)) as Byte;
+
+		// Setting up command
+		const cmd1 = 0x2F;
+		const cmd2 = 0x00;
+		const numberOfBytes = 0x08;
+
+		// Creating user data
+		const extendedData: Byte[] = [0x00, 0x02, address[0], address[1], numberOfBytes, flags, group, device[0], device[1], device[2], onLevel, rampRate, data3];
+
+		// Pushing checksum onto user data
+		extendedData.push(InsteonDevice.calulateChecksum(cmd1, cmd2, extendedData));
+
+		/* Sending command */
+		return this.sendInsteonCommand(cmd1, cmd2, extendedData);
+	}
+
+	//#endregion
+
+	//#region Event functions
+
+	public setupRebroadcast(){
+
+		this.modem.on(['p', '*', '*', this.addressString, '**'], (data: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved) => {
+
+			const pType = data.type === PacketID.StandardMessageReceived ? 'S'
+			            : data.type === PacketID.ExtendedMessageReceived ? 'E'
+			            : 'U';
+
+			if(this.options.debug)
+				console.log(`[←][${this.addressString}][${pType}][${data.Flags.Subtype}]: ${toHex(data.cmd1)} ${toHex(data.cmd2)} ${(data.extendedData || []).map(toHex)} emit: ['p','${toHex(data.type)}','${toHex(data.Flags.subtype)}']`);
+
+			this.emit(['p', data.type.toString(16), data.Flags.subtype.toString(16)], data);
+		});
+
+
+		/* Look for group broadcasts that were sent by any controller of this device
+		 * The device will physically respond to an Insteon group broadcast messages if has a responder record for the controller with the same group #
+		 * When an insteon device responds to a group broadcast message, it does not send any packets even though the device is physically changing state.
+		 * For this reason, we want to emit the device's responder link state & level so that the virtual state of the device matches the physical state.
+		 */
+		this.modem.on(['p', '*', MessageSubtype.GroupBroadcastMessage.toString(16), '**'], (data: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved) => {
+			// Ignore the second group broadcast message. The group message we care about is addressd to 0.0.group#. This logic might be improved...
+			if(data.cmd1 !== 0x06){
+				let group = data.to[2];
+
+				// check to see if this device has a responder link for the controller in this packet for this group number
+				if(this.links.find(link => toAddressString(link.device) === toAddressString(data.from) && link.group === group && !link.Type.control) !== undefined){
+					// this.emit(['p', data.type.toString(16), data.Flags.subtype.toString(16)], data);
+					this.emit(['p', 'scene', 'responder'], data);
+				}
+			}
+		});
+
+	}
+
+	// To be overriden by the device subclass
+	public setupEvents(){ }
+	public readConfig(){ return {}; }
+	public readExtendedConfig(){ return {}; }
+
+	/* Event Emitter functions
+	 * Physical means a person physically interacted with the device
+	 */
+	public emitPhysical(event: string[], data: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved){
+		// Skip group broadcast events that were emitted from a different device
+		if(toAddressString(data.from) !== this.addressString) return;
+
+		event.push("physical");
+		this.emit(event, data);
+
+		if(this.options.debug)
+			console.log(`emit physical ${event.join(".")}; cmd2: ${data.cmd2}`);
+
+	}
+
+	/* Remote means acknowledgement: a command was received by the device from another device */
+	public emitRemote(event: string[], data: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved){
+
+		event.push("remote");
+		this.emit(event, data);
+
+		if(this.options.debug)
+			console.log(`emit remote ${event.join(".")}; cmd2: ${data.cmd2}`);
+	}
+
+	//#endregion
+
+	//#region Static Methods
+
+	public static enterLinking(modem: PowerLincModem, address: Byte[], group: Byte = 0x01): Promise<boolean> {
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const cmd1 = 0x09;
+			const cmd2 = group;
+			const extendedData: Byte[] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+			extendedData.push(InsteonDevice.calulateChecksum(cmd1, cmd2, extendedData));
+
+			const eventPath = ['p', PacketID.StandardMessageReceived.toString(16), '*', toAddressString(address)];
+			const cleanup = () => {
+				clearTimeout(timer);
+				modem.removeListener(eventPath, onAck);
+			};
+			const onAck = (packet: Packet.StandardMessageRecieved) => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				packet.Flags.subtype === MessageSubtype.ACKofDirectMessage ? resolve(true) : reject(new Error('Device NAKed enterLinking'));
+			};
+			const timer = setTimeout(() => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error('enterLinking timed out'));
+			}, 10000);
+
+			modem.once(eventPath, onAck);
+
+			modem.sendExtendedCommand(address, cmd1, cmd2, extendedData).then(sent => {
+				if(!sent && !settled){
+					settled = true;
+					cleanup();
+					reject(new Error('Modem rejected enterLinking command'));
+				}
+			}).catch(err => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(err instanceof Error ? err : new Error(String(err || 'enterLinking failed')));
+			});
+		});
+	}
+
+	public static enterUnlinking(modem: PowerLincModem, address: Byte[], group: Byte = 0x01): Promise<boolean> {
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const cmd1 = 0x0A;
+			const cmd2 = group;
+
+			const eventPath = ['p', PacketID.StandardMessageReceived.toString(16), '*', toAddressString(address)];
+			const cleanup = () => {
+				clearTimeout(timer);
+				modem.removeListener(eventPath, onAck);
+			};
+			const onAck = (packet: Packet.StandardMessageRecieved) => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				packet.Flags.subtype === MessageSubtype.ACKofDirectMessage ? resolve(true) : reject(new Error('Device NAKed enterUnlinking'));
+			};
+			const timer = setTimeout(() => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error('enterUnlinking timed out'));
+			}, 10000);
+
+			modem.once(eventPath, onAck);
+
+			modem.sendStandardCommand(address, cmd1, cmd2).then(sent => {
+				if(!sent && !settled){
+					settled = true;
+					cleanup();
+					reject(new Error('Modem rejected enterUnlinking command'));
+				}
+			}).catch(err => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(err instanceof Error ? err : new Error(String(err || 'enterUnlinking failed')));
+			});
+		});
+	}
+
+	public static exitLinking(modem: PowerLincModem, address: Byte[]): Promise<boolean> {
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const cmd1 = 0x08;
+			const cmd2 = 0x00;
+			const extendedData: Byte[] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+			extendedData.push(InsteonDevice.calulateChecksum(cmd1, cmd2, extendedData));
+
+			const eventPath = ['p', PacketID.StandardMessageReceived.toString(16), '*', toAddressString(address)];
+			const cleanup = () => {
+				clearTimeout(timer);
+				modem.removeListener(eventPath, onAck);
+			};
+			const onAck = (packet: Packet.StandardMessageRecieved) => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				packet.Flags.subtype === MessageSubtype.ACKofDirectMessage ? resolve(true) : reject(new Error('Device NAKed exitLinking'));
+			};
+			const timer = setTimeout(() => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error('exitLinking timed out'));
+			}, 10000);
+
+			modem.once(eventPath, onAck);
+
+			modem.sendExtendedCommand(address, cmd1, cmd2, extendedData).then(sent => {
+				if(!sent && !settled){
+					settled = true;
+					cleanup();
+					reject(new Error('Modem rejected exitLinking command'));
+				}
+			}).catch(err => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(err instanceof Error ? err : new Error(String(err || 'exitLinking failed')));
+			});
+		});
+	}
+
+	public static statusRequest(modem: PowerLincModem, address: Byte[], type = 0x00 as Byte): Promise<Packet.StandardMessageRecieved> {
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const cmd1 = 0x19;
+			const cmd2 = type;
+
+			const eventPath = ['p', PacketID.StandardMessageReceived.toString(16), '*', toAddressString(address)];
+			const cleanup = () => {
+				clearTimeout(timer);
+				modem.removeListener(eventPath, onResp);
+			};
+			const onResp = (packet: Packet.StandardMessageRecieved) => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				if (packet.Flags?.subtype === MessageSubtype.NAKofDirectMessage) {
+					reject(new Error(packet.cmd2 === 0xFF
+						? 'Device rejected command (not linked to this PLM — link via Set button)'
+						: 'Device NAKed statusRequest'));
+					return;
+				}
+				resolve(packet);
+			};
+			const timer = setTimeout(() => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error('statusRequest timed out'));
+			}, 10000);
+
+			modem.once(eventPath, onResp);
+
+			modem.sendStandardCommand(address, cmd1, cmd2).then(sent => {
+				if(!sent && !settled){
+					settled = true;
+					cleanup();
+					reject(new Error('Modem rejected statusRequest command'));
+				}
+			}).catch(err => {
+				if(settled) return;
+				settled = true;
+				cleanup();
+				reject(err instanceof Error ? err : new Error(String(err || 'statusRequest failed')));
+			});
+		});
+	}
+
+	//#endregion
+}
+
+//#endregion

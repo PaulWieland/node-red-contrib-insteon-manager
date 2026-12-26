@@ -1,11 +1,13 @@
 /* Importing Libraries and types */
-import { Red, NodeProperties } from 'node-red';
+import { NodeAPI as Red, NodeDef as NodeProperties, NodeMessage, Node } from 'node-red';
 import { InsteonModemConfigNode, InsteonSceneConfigNode } from '../../types/types';
 
 /* Interfaces */
 interface SceneConfigNodeProps extends NodeProperties {
 	modem: string;
-	scene: number;
+	scene?: number;
+	group?: number | string;
+	allowDiscreteBrightness?: boolean;
 }
 
 /* Exporting Node Function */
@@ -16,8 +18,10 @@ export = function(RED: Red) {
 		// Creating actual node
 		RED.nodes.createNode(this, config);
 
-		// Converting config into address
-		this.scene = config.scene;
+		// Converting config into scene/group number
+		const parsedGroup = config.group !== undefined && config.group !== '' ? parseInt(String(config.group), 10) : undefined;
+		this.scene = config.scene !== undefined ? Number(config.scene) : (parsedGroup !== undefined && !isNaN(parsedGroup) ? parsedGroup : undefined);
+		this.allowDiscreteBrightness = config.allowDiscreteBrightness !== false;
 
 		// Checking if we don't have a modem
 		if(!config.modem){
@@ -29,7 +33,9 @@ export = function(RED: Red) {
 		this.PLMConfigNode = RED.nodes.getNode(config.modem) as InsteonModemConfigNode;
 
 		// Setting up rest of device
-		setupDevice(this);
+		setupDevice(this).catch((err: any) => {
+			this.log(`Scene setup failed: ${err?.message || err}`);
+		});
 	});
 };
 
@@ -46,7 +52,11 @@ async function setupDevice(node: InsteonSceneConfigNode){
 
 	// If not connected yet, wait for connection
 	if(!node.PLMConfigNode.plm.connected){
-		node.PLMConfigNode.plm.once('ready', _ => setupDevice(node));
+		node.PLMConfigNode.plm.once('ready', _ => {
+			setupDevice(node).catch((err: any) => {
+				node.log(`Scene setup failed: ${err?.message || err}`);
+			});
+		});
 		return;
 	}
 

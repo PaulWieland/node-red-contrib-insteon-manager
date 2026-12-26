@@ -1,15 +1,58 @@
 import logger from 'debug';
 /* Configuring logging */
-const debug = logger('node-red-contrib-insteon:insteonDeviceSubscribe');
+const debug = logger('node-red-contrib-insteon-manager:insteonDeviceSubscribe');
 
-import { Red, NodeProperties } from 'node-red';
-import { Packet } from 'insteon-plm';
+import { NodeAPI as Red, NodeDef as NodeProperties } from 'node-red';
+import { MessageSubtype, Packet, PacketID, Utilities } from '../../plm/main';
 import { DeviceSubscribeNode, InsteonDeviceConfigNode } from '../../types/types';
+import { getActiveModemNode, getManagerStore, onActiveModemChange } from '../../manager/api';
 
 interface DeviceSubscribeNodeProps extends NodeProperties {
 	device: string;
-	selectedEvents: string[];
+	deviceName?: string;
+	selectedEvents: any[];
 	subtype: string;
+}
+
+interface DecodedInsteonEvent {
+	eventKey: string;
+	category: 'switch' | 'dim';
+	action: 'on' | 'off' | 'step' | 'continuous';
+	modifier: 'fast' | 'instant' | 'up' | 'down' | 'stop' | null;
+	source: 'physical' | 'remote';
+	button: number;
+}
+
+function formatTopic(area: string | undefined, room: string | undefined, name: string): string {
+	return [area, room, name].map(s => (s || '').trim()).filter(Boolean).join(' / ') || name;
+}
+
+function decodeInsteonEvent(packet: any): DecodedInsteonEvent | null {
+	if (!packet || packet.type !== PacketID.StandardMessageReceived) return null;
+	const subtype = packet.Flags?.subtype;
+	const isPhysical = subtype === MessageSubtype.GroupBroadcastMessage || subtype === 2;
+	const isRemote = subtype === MessageSubtype.ACKofDirectMessage;
+	if (!isPhysical && !isRemote) return null;
+	const source: 'physical' | 'remote' = isPhysical ? 'physical' : 'remote';
+	const button = subtype === MessageSubtype.GroupBroadcastMessage
+		? (Array.isArray(packet.to) && typeof packet.to[2] === 'number' && packet.to[2] > 0 ? packet.to[2] : 1)
+		: (subtype === 2 && typeof packet.cmd2 === 'number' && packet.cmd2 > 0 ? packet.cmd2 : 1);
+
+	switch (packet.cmd1) {
+		case 0x11: return { eventKey: 'switch.on',           category: 'switch', action: 'on',         modifier: null,      source, button };
+		case 0x13: return { eventKey: 'switch.off',          category: 'switch', action: 'off',        modifier: null,      source, button };
+		case 0x12: return { eventKey: 'switch.on.fast',      category: 'switch', action: 'on',         modifier: 'fast',    source, button };
+		case 0x14: return { eventKey: 'switch.off.fast',     category: 'switch', action: 'off',        modifier: 'fast',    source, button };
+		case 0x15: return { eventKey: 'dim.step.up',         category: 'dim',    action: 'step',       modifier: 'up',      source, button };
+		case 0x16: return { eventKey: 'dim.step.down',       category: 'dim',    action: 'step',       modifier: 'down',    source, button };
+		case 0x17:
+			if (packet.cmd2 === 0x00) return { eventKey: 'dim.continuous.down', category: 'dim', action: 'continuous', modifier: 'down', source, button };
+			if (packet.cmd2 === 0x01) return { eventKey: 'dim.continuous.up',   category: 'dim', action: 'continuous', modifier: 'up',   source, button };
+			return null;
+		case 0x18: return { eventKey: 'dim.continuous.stop', category: 'dim',    action: 'continuous', modifier: 'stop',    source, button };
+		case 0x21: return { eventKey: 'switch.on.instant',   category: 'switch', action: 'on',         modifier: 'instant', source, button };
+		default: return null;
+	}
 }
 
 /* Exporting Node Function */
@@ -25,32 +68,146 @@ export = function(RED: Red){
 
 		/* Checking if we don't have a device */
 		if(!props.device){
-			/* Updating status */
 			this.status({fill: 'red', shape: 'dot', text: 'No Device Selected'});
-
-			/* Stopping execution */
 			return;
 		}
 
-		this.status({fill: 'red', shape: 'dot', text: 'Waiting on device config'});
-
 		/* All, Physical or Remote commands */
-		this.subtype = props.subtype;
+		this.subtype = props.subtype || '';
 
 		/* Which events to fire on */
-		this.selectedEvents = props.selectedEvents;
+		this.selectedEvents = Array.isArray(props.selectedEvents) ? props.selectedEvents : [];
+
+		if (Utilities.validateAddress(props.device.trim().toUpperCase())) {
+			// Insteon Manager device address mode
+			const targetAddr = props.device.trim().toUpperCase();
+			this.deviceAddress = targetAddr;
+			let attachedPlm: any = null;
+			let lastDedupeKey = '';
+			let lastDedupeMs = 0;
+
+			const onPlmPacket = (packet: any) => {
+				if (!packet || !Array.isArray(packet.from) || packet.from.length !== 3) return;
+				const fromAddr = Utilities.toAddressString(packet.from).toUpperCase();
+				if (fromAddr !== targetAddr) return;
+
+				const selected = Array.isArray(this.selectedEvents) ? this.selectedEvents : [];
+				const st = getManagerStore(RED).getState();
+				const devMeta: any = st.devices[targetAddr];
+				const devName = devMeta?.name || props.deviceName || targetAddr;
+				const areaObj = (st.areas || []).find((a: any) => a.id === devMeta?.areaId);
+				const areaName = (devMeta?.areaName || devMeta?.floorName || areaObj?.name || '').trim();
+				const room = (devMeta?.room || '').trim();
+				const topic = formatTopic(areaName, room, devName);
+
+				// Raw packet subscription
+				if (selected.some((e: any) => e.event === 'p')) {
+					this.send({
+						topic,
+						payload: packet,
+						category: 'raw',
+						action: 'packet',
+						modifier: null,
+						source: 'raw',
+						area: areaName,
+						room,
+						device: devName,
+						address: targetAddr,
+						packet
+					});
+				}
+
+				const decoded = decodeInsteonEvent(packet);
+				if (!decoded) return;
+				if (this.subtype !== '' && this.subtype !== decoded.source) return;
+
+				// If no specific event checkboxes were selected, emit all decoded switch/dim events
+				const matchesFilter = selected.length === 0 || selected.some((e: any) => e.event === decoded.eventKey);
+				if (!matchesFilter) return;
+
+				// Deduplicate Broadcast + ALL-Link Cleanup pairs from the same physical press
+				if (decoded.source === 'physical') {
+					const nowMs = Date.now();
+					const dedupeKey = `${decoded.eventKey}:${decoded.button}:${packet.cmd1}`;
+					if (dedupeKey === lastDedupeKey && (nowMs - lastDedupeMs) < 1500) return;
+					lastDedupeKey = dedupeKey;
+					lastDedupeMs = nowMs;
+				}
+
+				const level = (packet.cmd1 === 0x13 || packet.cmd1 === 0x14)
+					? 0
+					: (decoded.source === 'remote' && typeof packet.cmd2 === 'number')
+						? Math.round((packet.cmd2 / 255) * 100)
+						: (packet.cmd1 === 0x11 || packet.cmd1 === 0x12)
+							? (typeof devMeta?.extendedConfig?.onLevel === 'number' ? Math.round((devMeta.extendedConfig.onLevel / 255) * 100) : 100)
+							: (typeof devMeta?.level === 'number' ? devMeta.level : undefined);
+
+				const status = decoded.action === 'off' ? 'off' : decoded.action === 'on' ? 'on' : (level && level > 0 ? 'on' : 'off');
+				const payload: any = {
+					status,
+					...(level !== undefined ? { level, On: level > 0, Brightness: level } : { On: status === 'on' })
+				};
+
+				this.send({
+					topic,
+					payload,
+					category: decoded.category,
+					action: decoded.action,
+					modifier: decoded.modifier,
+					source: decoded.source,
+					button: decoded.button,
+					area: areaName,
+					room,
+					device: devName,
+					address: targetAddr,
+					packet
+				});
+			};
+
+			const detach = () => {
+				if (attachedPlm) {
+					attachedPlm.removeListener('packet', onPlmPacket);
+					attachedPlm = null;
+				}
+			};
+
+			const attach = () => {
+				detach();
+				const modem = getActiveModemNode();
+				if (modem?.plm?.connected) {
+					attachedPlm = modem.plm;
+					attachedPlm.on('packet', onPlmPacket);
+					this.status({ fill: 'green', shape: 'dot', text: 'Listening' });
+				} else {
+					this.status({ fill: 'yellow', shape: 'ring', text: 'Waiting on PLM' });
+				}
+			};
+
+			attach();
+			const unsub = onActiveModemChange(attach);
+			this.on('close', (_removed: boolean, done: () => void) => {
+				unsub();
+				detach();
+				done();
+			});
+			return;
+		}
+
+		// Legacy insteon-device-config node mode
+		this.status({fill: 'red', shape: 'dot', text: 'Waiting on device config'});
 
 		/* Retrieve the device config node */
 		this.deviceConfigNode = RED.nodes.getNode(props.device) as InsteonDeviceConfigNode;
-		
+
 		/* If the device config node is already ready (meaning it's 'ready' event already fired before this subscribe node was created) */
-		if(this.deviceConfigNode.ready){
+		if(this.deviceConfigNode?.ready){
 			onReady(this,'Listening');
 		}else{
 			/* Wait and listen for the device to be ready */
-			this.deviceConfigNode.on('ready', p => onReady(this, p));		
+			// @ts-ignore
+			this.deviceConfigNode?.on('ready', p => onReady(this, p));
 		}
-		
+
 	});
 };
 

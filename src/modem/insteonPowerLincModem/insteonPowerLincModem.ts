@@ -1,11 +1,11 @@
 import logger from 'debug';
 /* Configuring logging */
-const debug = logger('node-red-contrib-insteon:insteonPowerLincModem');
+const debug = logger('node-red-contrib-insteon-manager:insteonPowerLincModem');
 
 /* Importing types */
-import { Red, NodeProperties } from 'node-red';
+import { NodeAPI as Red, NodeDef as NodeProperties, NodeMessage, Node } from 'node-red';
 import { ModemNode, InsteonModemConfigNode } from '../../types/types';
-import PLM, { Packet } from 'insteon-plm';
+import PLM, { Packet } from '../../plm/main';
 
 interface insteonPLMProps extends NodeProperties{
 	modem: string;
@@ -35,18 +35,22 @@ export = function(RED: Red){
 		this.PLMConfigNode = RED.nodes.getNode(props.modem) as InsteonModemConfigNode;
 
 		// Setting up PLM events
-		this.PLMConfigNode.on('connected', ()=> onConnected(this));
-		this.PLMConfigNode.on('disconnected', ()=> onDisconnected(this));
-		this.PLMConfigNode.on('error', e => onError(this, e));
-		this.PLMConfigNode.on('packet', p => onPacket(this, p));
+		if(this.PLMConfigNode){ (this.PLMConfigNode as any).on('connected', ()=> onConnected(this)); }
+		if(this.PLMConfigNode){ (this.PLMConfigNode as any).on('disconnected', ()=> onDisconnected(this)); }
+		if(this.PLMConfigNode){ (this.PLMConfigNode as any).on('error', (e: any) => onError(this, e)); }
+		if(this.PLMConfigNode){ (this.PLMConfigNode as any).on('packet', (p: any) => onPacket(this, p)); }
 
 		// Setting initial status
-		(this.PLMConfigNode.plm && this.PLMConfigNode.plm.connected)
+		(this.PLMConfigNode && this.PLMConfigNode.plm && this.PLMConfigNode.plm.connected)
 			? this.status({fill: 'green', shape: 'dot', text: 'Connected'})
 			: this.status({fill: 'red', shape: 'dot', text: 'Disconnected'});
 
 		// On input pass the message
-		this.on('input', (msg) => onInput(msg, this));
+		this.on('input', (msg) => {
+			onInput(msg, this).catch((err: any) => {
+				this.error('Unhandled PLM input error', err);
+			});
+		});
 	});
 };
 
@@ -71,8 +75,13 @@ function onPacket(node: ModemNode, packet: Packet.Packet){
 
 /* Node RED Processing */
 async function onInput(msg: any, node: ModemNode){
+	
+	// 
+	// let msgOut = msg;
+	
+	
 	/* Output holder */
-	let msgOut: any = {};
+	let msgOut: any = msg;
 
 	/* Determing which processing to do */
 	try{
@@ -118,13 +127,14 @@ async function onInput(msg: any, node: ModemNode){
 		msgOut.error = error;
 
 		/* logging out to console */
-		node.error('Error processing', error);
+		node.error('Error processing', error as any);
 		
 		debug(error);
 	}
 
 	/* Sending result */
-	node.send(msgOut);
+	// @ts-ignore
+		node.send((msgOut as unknown) as NodeMessage);
 }
 
 /* Process Functions */

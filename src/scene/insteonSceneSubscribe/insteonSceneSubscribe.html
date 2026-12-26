@@ -1,0 +1,172 @@
+<!-- Node Registration -->
+<script type="text/javascript">
+	RED.nodes.registerType('insteon-scene-subscribe', {
+		category: 'Insteon',
+		color: '#2e88c5',
+		align: 'left',
+		defaults: {
+			scene: { value: '', required: true },
+			sceneName: { value: '' },
+			name: { value: '' },
+			source: { value: '' }
+		},
+		inputs: 0,
+		outputs: 1,
+		icon: 'bridge-dash.png',
+		label: function() {
+			const sceneNode = this.scene ? RED.nodes.node(this.scene) : null;
+			return this.name || (sceneNode ? `${sceneNode.name} In` : (this.sceneName ? `${this.sceneName} In` : (this.scene ? `${this.scene} In` : 'Scene In')));
+		},
+		paletteLabel: 'Scene In',
+		oneditprepare: function() {
+			const node = this;
+			const $sceneSelect = $("#node-input-scene");
+			const $openMgrBtn = $("#node-input-open-manager");
+			$("#node-input-source").val(node.source || '');
+
+			function updateManagerLink(val) {
+				let group = null;
+				const raw = String(val || '').trim();
+				const m = raw.match(/^group:(\d+)$/i);
+				if (m) {
+					group = m[1];
+				} else if (/^\d+$/.test(raw)) {
+					group = raw;
+				} else if (raw) {
+					const cfg = RED.nodes.node(raw);
+					const g = cfg ? (cfg.group || cfg.scene) : null;
+					if (g) group = String(g);
+				}
+				if (group) {
+					$openMgrBtn.attr('href', `insteon-manager#/scenes?scene=${encodeURIComponent(group)}`).show();
+				} else {
+					$openMgrBtn.hide().removeAttr('href');
+				}
+			}
+
+			function formatSceneLabel(sc) {
+				const parts = [];
+				if (sc.areaName || sc.floorName) parts.push(sc.areaName || sc.floorName);
+				if (sc.room) parts.push(sc.room);
+				const prefix = parts.length ? `${parts.join(' - ')}: ` : '';
+				return `${prefix}${sc.name || ('Scene ' + sc.group)}`;
+			}
+
+			function populateScenes(mgrScenes) {
+				$sceneSelect.empty().append($('<option>', { value: '', text: '-- Select Insteon Scene --' }));
+
+				const all = Object.values(mgrScenes || {}).filter(sc => sc && Number(sc.group) >= 2);
+				const standard = all
+					.filter(sc => sc.kind !== 'keypad-backlight' && !sc.hidden)
+					.sort((a, b) => formatSceneLabel(a).localeCompare(formatSceneLabel(b)));
+				const backlights = all
+					.filter(sc => sc.kind === 'keypad-backlight' || sc.hidden)
+					.sort((a, b) => formatSceneLabel(a).localeCompare(formatSceneLabel(b)));
+
+				if (standard.length > 0) {
+					const $grp = $('<optgroup>', { label: 'Insteon Manager Scenes' });
+					standard.forEach(sc => {
+						$('<option>', {
+							value: `group:${sc.group}`,
+							text: `${formatSceneLabel(sc)} (Group ${sc.group})`
+						})
+							.attr('data-label', sc.name || `Scene ${sc.group}`)
+							.appendTo($grp);
+					});
+					$grp.appendTo($sceneSelect);
+				}
+
+				if (backlights.length > 0) {
+					const $kpGrp = $('<optgroup>', { label: 'Keypad Backlight / Hidden Scenes' });
+					backlights.forEach(sc => {
+						$('<option>', {
+							value: `group:${sc.group}`,
+							text: `${formatSceneLabel(sc)} (Group ${sc.group})`
+						})
+							.attr('data-label', sc.name || `Scene ${sc.group}`)
+							.appendTo($kpGrp);
+					});
+					$kpGrp.appendTo($sceneSelect);
+				}
+
+				const legacyNodes = [];
+				RED.nodes.eachConfig(c => {
+					if (c.type === 'insteon-scene-config') legacyNodes.push(c);
+				});
+				if (legacyNodes.length > 0) {
+					const $legacyGrp = $('<optgroup>', { label: 'Legacy Scene Config Nodes' });
+					legacyNodes
+						.sort((a, b) => String(a.name || a.group || '').localeCompare(String(b.name || b.group || '')))
+						.forEach(c => {
+							const lbl = c.name || `Scene ${c.group || c.id}`;
+							$('<option>', {
+								value: c.id,
+								text: `${lbl}${c.group ? ` (Group ${c.group})` : ''}`
+							})
+								.attr('data-label', lbl)
+								.appendTo($legacyGrp);
+						});
+					$legacyGrp.appendTo($sceneSelect);
+				}
+
+				if (node.scene) {
+					if ($sceneSelect.find(`option[value="${node.scene}"]`).length === 0) {
+						$('<option>', {
+							value: node.scene,
+							text: node.sceneName ? `${node.sceneName} (${node.scene})` : node.scene
+						})
+							.attr('data-label', node.sceneName || node.scene)
+							.appendTo($sceneSelect);
+					}
+					$sceneSelect.val(node.scene);
+				}
+				updateManagerLink($sceneSelect.val());
+			}
+
+			$sceneSelect.off('change').on('change', function() {
+				updateManagerLink($(this).val());
+			});
+
+			$.getJSON('insteon-manager/api/state')
+				.done(res => populateScenes(res && res.state ? res.state.scenes : {}))
+				.fail(() => populateScenes({}));
+		},
+		oneditsave: function() {
+			const $sel = $("#node-input-scene option:selected");
+			this.sceneName = $sel.attr('data-label') || '';
+		}
+	});
+</script>
+
+<!-- Node Configuration -->
+<script type="text/html" data-template-name="insteon-scene-subscribe">
+	<div class="form-row">
+		<label for="node-input-scene">Insteon Scene</label>
+		<select id="node-input-scene" style="width: calc(70% - 42px);"><option value=""></option></select>
+		<a id="node-input-open-manager" class="red-ui-button" target="_blank" rel="noopener" title="Open scene in Insteon Manager" style="margin-left: 4px; display: none;"><i class="fa fa-external-link"></i></a>
+	</div>
+	<div class="form-row">
+		<label for="node-input-name"><i class="icon-tag"></i> Name</label>
+		<input type="text" id="node-input-name" placeholder="Name">
+	</div>
+	<div class="form-row">
+		<label for="node-input-source">Source</label>
+		<select id="node-input-source">
+			<option value="">All Changes (Physical + Remote)</option>
+			<option value="physical">Physical Switch / Button Only</option>
+			<option value="remote">Remote / PLM Only</option>
+		</select>
+	</div>
+</script>
+
+<!-- Help Panel -->
+<script type="text/html" data-help-name="insteon-scene-subscribe">
+	<h3>Info</h3>
+	<p>Emit a message whenever an Insteon scene changes state from any physical controller switch/keypad button or programmatic PLM scene command.</p>
+	<h3>Outputs</h3>
+	<ul>
+		<li><code>msg.topic</code>: <code>"on"</code>, <code>"off"</code>, or <code>"dim"</code></li>
+		<li><code>msg.payload</code>: <code>{ status: "on" | "off", level: 0..100, On: boolean, Brightness: 0..100 }</code></li>
+		<li><code>msg.group</code>, <code>msg.scene</code>, <code>msg.source</code> (<code>"physical"</code> | <code>"remote"</code>), and <code>msg.triggerAddress</code> / <code>msg.triggerButton</code> when physically triggered.</li>
+	</ul>
+</script>

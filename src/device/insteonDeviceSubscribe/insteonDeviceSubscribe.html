@@ -9,6 +9,7 @@
 		align: 'left',
 		defaults: {
 			device: { value: '', required: true },
+			deviceName: { value: '' },
 			name: { value: '' },
 			subtype: {value: ''},
 			selectedEvents: { value: null }
@@ -16,55 +17,154 @@
 		inputs: 0,
 		outputs: 1,
 		icon: 'bridge.png',
-		label: function(){ return this.name ? this.name : RED.nodes.node(this.device) !== null ? `${RED.nodes.node(this.device).name} In` : 'Device In' },
+		label: function(){
+			const deviceNode = this.device ? RED.nodes.node(this.device) : null;
+			return this.name || (deviceNode ? `${deviceNode.name} In` : (this.deviceName ? `${this.deviceName} In` : (this.device ? `${this.device} In` : 'Device In')));
+		},
 		paletteLabel: 'Device In',
 		oneditprepare: function(){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-						
-			// Select the value in the subtype drop down
-			$(`#node-input-subtype option[value="${this.subtype}"]`).attr('selected', 'selected');
+			const node = this;
+			const insteon = RED.nodes.getType("insteon-modem-config");
+			if (insteon) insteon.device = RED.nodes.getType("insteon-device-config");
+			const selfType = RED.nodes.getType("insteon-device-subscribe");
+			const $devSelect = $("#node-input-device");
+			const $openMgrBtn = $("#node-input-open-manager");
 
-			// Check the boxes for the events that have been selected
-			if(this.selectedEvents){
-				this.selectedEvents.map(el => $(`#${el.id}`).prop('checked',true));
+			function updateManagerLink(val) {
+				let addr = '';
+				if (val && /^[0-9a-fA-F]{2}\.[0-9a-fA-F]{2}\.[0-9a-fA-F]{2}$/.test(val)) {
+					addr = val.toUpperCase();
+				} else if (val) {
+					const cfg = RED.nodes.node(val);
+					if (cfg && cfg.address) addr = String(cfg.address).trim().toUpperCase();
+				}
+				if (addr) {
+					$openMgrBtn.attr('href', `insteon-manager#/devices?device=${encodeURIComponent(addr)}`).show();
+				} else {
+					$openMgrBtn.hide().removeAttr('href');
+				}
 			}
 
-			insteon.buildDeviceSelectOptions('node-input-device',this.device);
-			$("#node-input-device").on('change',function(){ RED.nodes.getType("insteon-device-subscribe").updateAvailableEvents($(this).val()) });
+			// Select the value in the subtype drop down
+			$("#node-input-subtype").val(node.subtype || '');
+
+			// Check the boxes for the events that have been selected
+			if (Array.isArray(node.selectedEvents)) {
+				node.selectedEvents.forEach(el => $(`#${el.id}`).prop('checked', true));
+			}
+
+			function formatMgrDeviceLabel(d) {
+				const parts = [];
+				if (d.areaName) parts.push(d.areaName);
+				if (d.room) parts.push(d.room);
+				const prefix = parts.length ? `${parts.join(' - ')}: ` : '';
+				const base = d.name && d.name !== d.address ? d.name : d.address;
+				return `${prefix}${base}`;
+			}
+
+			function populateDevices(mgrDevices) {
+				$devSelect.empty().append($('<option>', { value: '', text: '-- Select Insteon Device --' }));
+
+				const list = Object.values(mgrDevices || {}).sort((a, b) =>
+					formatMgrDeviceLabel(a).localeCompare(formatMgrDeviceLabel(b))
+				);
+				if (list.length > 0) {
+					const $grp = $('<optgroup>', { label: 'Insteon Manager Devices' });
+					list.forEach(d => {
+						const fullLabel = formatMgrDeviceLabel(d);
+						$('<option>', {
+							value: d.address,
+							text: `${fullLabel} [${d.address}]`
+						})
+							.attr('data-cat', d.cat || '')
+							.attr('data-label', d.name || d.address)
+							.appendTo($grp);
+					});
+					$grp.appendTo($devSelect);
+				}
+
+				const legacyNodes = [];
+				RED.nodes.eachConfig(c => {
+					if (c.type && /^insteon.*device.*config$/.test(c.type)) legacyNodes.push(c);
+				});
+				if (legacyNodes.length > 0) {
+					const $legacyGrp = $('<optgroup>', { label: 'Legacy Device Config Nodes' });
+					legacyNodes
+						.sort((a, b) => String(a.name || a.address || '').localeCompare(String(b.name || b.address || '')))
+						.forEach(c => {
+							const cache = insteon && insteon.device ? insteon.device.readCache(c.address) : null;
+							$('<option>', {
+								value: c.id,
+								text: `${c.name || c.address} [${c.address || c.id}]`
+							})
+								.attr('data-cat', (cache && cache.info && cache.info.cat) ? cache.info.cat : '')
+								.attr('data-label', c.name || c.address || '')
+								.appendTo($legacyGrp);
+						});
+					$legacyGrp.appendTo($devSelect);
+				}
+
+				if (node.device) {
+					if ($devSelect.find(`option[value="${node.device}"]`).length === 0) {
+						$('<option>', {
+							value: node.device,
+							text: `${node.deviceName || node.device} [${node.device}]`
+						})
+							.attr('data-cat', '')
+							.attr('data-label', node.deviceName || node.device)
+							.appendTo($devSelect);
+					}
+					$devSelect.val(node.device);
+				}
+				selfType.updateAvailableEvents($devSelect.val());
+				updateManagerLink($devSelect.val());
+			}
+
+			$devSelect.off('change').on('change', function(){
+				selfType.updateAvailableEvents($(this).val());
+				updateManagerLink($(this).val());
+			});
+
+			$.getJSON('insteon-manager/api/state')
+				.done(res => populateDevices(res && res.state ? res.state.devices : {}))
+				.fail(() => populateDevices({}));
 		},
 		oneditsave: function(){
-			let node = this;
-
+			const node = this;
+			const $sel = $("#node-input-device option:selected");
+			node.deviceName = $sel.attr('data-label') || '';
 			node.selectedEvents = [];
 
 			// read which events were selected and push them into the config
-			$(".event-selection input:checked").each(function(e){
-					node.selectedEvents.push({
-						id: $(this).prop('id'),
-						label: $("label[for='" + $(this).attr('id') + "']").text(),
-						event: $(this).attr('data-event')
-					});
+			$(".event-selection input:checked").each(function(){
+				node.selectedEvents.push({
+					id: $(this).prop('id'),
+					label: $("label[for='" + $(this).attr('id') + "']").text(),
+					event: $(this).attr('data-event')
+				});
 			});
 		},
-		
-		updateAvailableEvents: function(deviceNodeId){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-			
-			/* In order to determine which events are relevant to the device, we lookup the device category & subcategory from it's config node's cache. */
+
+		updateAvailableEvents: function(deviceVal){
 			$("#deviceEvents li").hide();
 			$("#deviceEvents li.all").show();
-			
-			let deviceConfig = RED.nodes.node(deviceNodeId);
-			
-			if(deviceConfig !== null){
-				let cache = insteon.device.readCache(deviceConfig.address);
-				switch(Number(cache.info.cat)){
-					case 0x01: $("#deviceEvents li.dimmer").show(); break;
-					case 0x02: $("#deviceEvents li.onoff").show(); break;
-					default: $("#deviceEvents li.onoff").show(); break; // All insteon devices should support on
+
+			const $opt = $("#node-input-device option:selected");
+			let catRaw = $opt.attr('data-cat');
+			if (!catRaw && deviceVal) {
+				const devType = RED.nodes.getType("insteon-device-config");
+				const deviceConfig = RED.nodes.node(deviceVal);
+				if (deviceConfig && devType) {
+					const cache = devType.readCache(deviceConfig.address);
+					catRaw = cache && cache.info ? cache.info.cat : '';
 				}
+			}
+
+			const cat = catRaw ? parseInt(catRaw, 16) : 0;
+			switch (cat) {
+				case 0x01: $("#deviceEvents li.dimmer").show(); break;
+				case 0x02: $("#deviceEvents li.onoff").show(); break;
+				default: $("#deviceEvents li.onoff").show(); break;
 			}
 		}
 	});
@@ -74,11 +174,12 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/x-red" data-template-name="insteon-device-subscribe">
+<script type="text/html" data-template-name="insteon-device-subscribe">
 	<div class="form-row">
 		<label for="node-input-device">Insteon Device</label>
 		<!-- <input type="text" id="node-input-device"> -->
-		<select id="node-input-device"><option value=""></option></select>
+		<select id="node-input-device" style="width: calc(70% - 42px);"><option value=""></option></select>
+		<a id="node-input-open-manager" class="red-ui-button" target="_blank" rel="noopener" title="Open device in Insteon Manager" style="margin-left: 4px; display: none;"><i class="fa fa-external-link"></i></a>
 	</div>
 	<div class="form-row">
 		<label for="node-input-name"><i class="icon-tag"></i> Name</label>
@@ -124,7 +225,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/x-red" data-help-name="insteon-device-subscribe">
+<script type="text/html" data-help-name="insteon-device-subscribe">
 	<h3>Info</h3>
 	<p>Subscribe to event changes for an insteon device.</p>
 

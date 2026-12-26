@@ -9,6 +9,7 @@
 		align: 'right',
 		defaults: {
 			device: { value: '', required: true },
+			deviceName: { value: '' },
 			name: { value: '' },
 			command: { value: '' },
 			onLevel: { value: '' }
@@ -16,58 +17,152 @@
 		inputs: 1,
 		outputs: 0,
 		icon: 'bridge.png',
-		label: function(){ return this.name ? this.name : RED.nodes.node(this.device) !== null ? `${RED.nodes.node(this.device).name} Out` : 'Device Out' },
+		label: function(){
+			const deviceNode = this.device ? RED.nodes.node(this.device) : null;
+			return this.name || (deviceNode ? `${deviceNode.name} Out` : (this.deviceName ? `${this.deviceName} Out` : (this.device ? `${this.device} Out` : 'Device Out')));
+		},
 		paletteLabel: 'Device Out',
-		oneditprepare: function(){			
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-			
-			/* Setup the device list and change the UI depending on which type of device is selected */
-			insteon.buildDeviceSelectOptions('node-input-device',this.device);
-			$("#node-input-device").on('change', function(){ RED.nodes.getType("insteon-device-command").updateAvailableCommands($(this).val(), $("#node-input-command").val()); });
-			
-			/* Setup the on change event for the command */
-			$("#node-input-command").on('change', function(){ $("#node-input-device").change(); });
-			
+		oneditprepare: function(){
+			const node = this;
+			const insteon = RED.nodes.getType("insteon-modem-config");
+			if (insteon) insteon.device = RED.nodes.getType("insteon-device-config");
+			const selfType = RED.nodes.getType("insteon-device-command");
+			const $devSelect = $("#node-input-device");
+			const $openMgrBtn = $("#node-input-open-manager");
+
+			function updateManagerLink(val) {
+				let addr = '';
+				if (val && /^[0-9a-fA-F]{2}\.[0-9a-fA-F]{2}\.[0-9a-fA-F]{2}$/.test(val)) {
+					addr = val.toUpperCase();
+				} else if (val) {
+					const cfg = RED.nodes.node(val);
+					if (cfg && cfg.address) addr = String(cfg.address).trim().toUpperCase();
+				}
+				if (addr) {
+					$openMgrBtn.attr('href', `insteon-manager#/devices?device=${encodeURIComponent(addr)}`).show();
+				} else {
+					$openMgrBtn.hide().removeAttr('href');
+				}
+			}
+
 			/* Build the on level options */
-			$("#node-input-onLevel").hide();
-			for(var i = 100; i>=1; i--){
+			$("#node-input-onLevel").empty().hide();
+			for (let i = 100; i >= 1; i--) {
 				$("<option>", { value: i, text: `${i}%` }).appendTo($("#node-input-onLevel"));
 			}
-			$("#node-input-onLevel").val(this.onLevel);
+			$("#node-input-onLevel").val(node.onLevel || 100);
+
+			function formatMgrDeviceLabel(d) {
+				const parts = [];
+				if (d.areaName) parts.push(d.areaName);
+				if (d.room) parts.push(d.room);
+				const prefix = parts.length ? `${parts.join(' - ')}: ` : '';
+				const base = d.name && d.name !== d.address ? d.name : d.address;
+				return `${prefix}${base}`;
+			}
+
+			function populateDevices(mgrDevices) {
+				$devSelect.empty().append($('<option>', { value: '', text: '-- Select Insteon Device --' }));
+
+				const list = Object.values(mgrDevices || {}).sort((a, b) =>
+					formatMgrDeviceLabel(a).localeCompare(formatMgrDeviceLabel(b))
+				);
+				if (list.length > 0) {
+					const $grp = $('<optgroup>', { label: 'Insteon Manager Devices' });
+					list.forEach(d => {
+						const fullLabel = formatMgrDeviceLabel(d);
+						const isDim = !!(d.capabilities && d.capabilities.controls && d.capabilities.controls.dimmable) || d.cat === '0x01';
+						$('<option>', {
+							value: d.address,
+							text: `${fullLabel} [${d.address}]`
+						})
+							.attr('data-dimmable', isDim ? '1' : '0')
+							.attr('data-label', d.name || d.address)
+							.appendTo($grp);
+					});
+					$grp.appendTo($devSelect);
+				}
+
+				const legacyNodes = [];
+				RED.nodes.eachConfig(c => {
+					if (c.type && /^insteon.*device.*config$/.test(c.type)) legacyNodes.push(c);
+				});
+				if (legacyNodes.length > 0) {
+					const $legacyGrp = $('<optgroup>', { label: 'Legacy Device Config Nodes' });
+					legacyNodes
+						.sort((a, b) => String(a.name || a.address || '').localeCompare(String(b.name || b.address || '')))
+						.forEach(c => {
+							const cache = insteon && insteon.device ? insteon.device.readCache(c.address) : null;
+							const isDim = !!(cache && cache.info && cache.info.cat === '0x01');
+							$('<option>', {
+								value: c.id,
+								text: `${c.name || c.address} [${c.address || c.id}]`
+							})
+								.attr('data-dimmable', isDim ? '1' : '0')
+								.attr('data-label', c.name || c.address || '')
+								.appendTo($legacyGrp);
+						});
+					$legacyGrp.appendTo($devSelect);
+				}
+
+				if (node.device) {
+					if ($devSelect.find(`option[value="${node.device}"]`).length === 0) {
+						$('<option>', {
+							value: node.device,
+							text: `${node.deviceName || node.device} [${node.device}]`
+						})
+							.attr('data-dimmable', '1')
+							.attr('data-label', node.deviceName || node.device)
+							.appendTo($devSelect);
+					}
+					$devSelect.val(node.device);
+				}
+				selfType.updateAvailableCommands($devSelect.val(), $("#node-input-command").val());
+				updateManagerLink($devSelect.val());
+			}
+
+			$devSelect.off('change').on('change', function(){
+				selfType.updateAvailableCommands($(this).val(), $("#node-input-command").val());
+				updateManagerLink($(this).val());
+			});
+			$("#node-input-command").off('change').on('change', function(){
+				selfType.updateAvailableCommands($devSelect.val(), $(this).val());
+			});
+
+			$.getJSON('insteon-manager/api/state')
+				.done(res => populateDevices(res && res.state ? res.state.devices : {}))
+				.fail(() => populateDevices({}));
 		},
 		oneditsave: function(){
-			$("#node-input-onLevel:hidden").val(100); // If the onLevel input is hidden, set the value to 100 as it will may still be passed to non dimmer devices
+			const $sel = $("#node-input-device option:selected");
+			this.deviceName = $sel.attr('data-label') || '';
+			$("#node-input-onLevel:hidden").val(100); // If the onLevel input is hidden, set the value to 100 as it may still be passed to non dimmer devices
 		},
-		updateAvailableCommands: function(deviceNodeId, selectedCommand){
-			let insteon = RED.nodes.getType("insteon-modem-config");
-			insteon.device = RED.nodes.getType("insteon-device-config");
-			
-			/* In order to determine which events are relevant to the device, we lookup the device category & subcategory from it's config node's cache. */			
-			let deviceConfig = RED.nodes.node(deviceNodeId);
-			
-			if(deviceConfig !== null){
-				let cache = insteon.device.readCache(deviceConfig.address);
-				
-				/* The selected value gets changed when options are dynamically added, so save the current value */
-				let value = $("#node-input-command").val();
-				
-				/* If the device is dimmable, put the dimmer options in the list. otherwise hide them in the disabled options select */
-				if(cache.info.cat === "0x01"){
-					$("#node-input-command,#disabled-options").find("option.dimmer").appendTo($("#node-input-command"));
-					
-					/* on level only applies to dimmer devices and if the selected command is `on` */
-					['on','instant','dim-to-at-rate'].indexOf(selectedCommand) !== -1 ?  $("#node-input-onLevel").show() : $("#node-input-onLevel").hide();
+		updateAvailableCommands: function(deviceVal, selectedCommand){
+			const $opt = $("#node-input-device option:selected");
+			let isDim = $opt.attr('data-dimmable') === '1';
 
-				}else{
-					$("#node-input-command,#disabled-options").find("option.dimmer").appendTo($("#disabled-options"));
-					$("#node-input-onLevel").hide();
+			if ($opt.attr('data-dimmable') === undefined && deviceVal) {
+				const insteon = RED.nodes.getType("insteon-modem-config");
+				const devType = RED.nodes.getType("insteon-device-config");
+				const deviceConfig = RED.nodes.node(deviceVal);
+				if (deviceConfig && insteon && devType) {
+					const cache = devType.readCache(deviceConfig.address);
+					isDim = !!(cache && cache.info && cache.info.cat === "0x01");
 				}
-				
-				/* Restore the value after the options were changed */
-				$("#node-input-command").val(value);
-				
 			}
+
+			const value = $("#node-input-command").val();
+			if (isDim) {
+				$("#node-input-command,#disabled-options").find("option.dimmer").appendTo($("#node-input-command"));
+				['on', 'instant', 'dim-to-at-rate'].indexOf(selectedCommand) !== -1
+					? $("#node-input-onLevel").show()
+					: $("#node-input-onLevel").hide();
+			} else {
+				$("#node-input-command,#disabled-options").find("option.dimmer").appendTo($("#disabled-options"));
+				$("#node-input-onLevel").hide();
+			}
+			$("#node-input-command").val(value);
 		}
 	});
 
@@ -76,10 +171,11 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/x-red" data-template-name="insteon-device-command">
+<script type="text/html" data-template-name="insteon-device-command">
 	<div class="form-row">
 		<label for="node-input-device">Insteon Device</label>
-		<select id="node-input-device"><option value=""></option></select>
+		<select id="node-input-device" style="width: calc(70% - 42px);"><option value=""></option></select>
+		<a id="node-input-open-manager" class="red-ui-button" target="_blank" rel="noopener" title="Open device in Insteon Manager" style="margin-left: 4px; display: none;"><i class="fa fa-external-link"></i></a>
 	</div>
 	<div class="form-row">
 		<label for="node-input-name"><i class="icon-tag"></i> Name</label>
@@ -100,6 +196,11 @@
 			<option class="dimmer" value="dim-continuous-up">Begin Brightening</option>
 			<option class="dimmer" value="dim-continuous-down">Begin Dimming</option>
 			<option class="dimmer" value="dim-continuous-stop">Stop Changing</option>
+			<option value="beep">Beep (Locate Switch)</option>
+			<option value="outlet-top-on">Top Outlet On</option>
+			<option value="outlet-top-off">Top Outlet Off</option>
+			<option value="outlet-bottom-on">Bottom Outlet On</option>
+			<option value="outlet-bottom-off">Bottom Outlet Off</option>
 			<!-- <option class="dimmer" value="dim-to-at-rate">Go To Level at Ramp Rate</option> NOT working at the moment --> 
 		</select>
 		<select id="disabled-options" style="display: none"></select>
@@ -109,7 +210,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/x-red" data-help-name="insteon-device-command">
+<script type="text/html" data-help-name="insteon-device-command">
 	<h3>Info</h3>
 	<p>Send commands to an Insteon device.</p>
 	
@@ -130,6 +231,8 @@
 		<li><code>dim-continuous-up</code> - Begin brightening until a stop command is sent</li>
 		<li><code>dim-continuous-down</code> - Begin dimming until a stop command is sent</li>
 		<li><code>dim-continuous-stop</code> - Stop brightening or dimming</li>
+		<li><code>beep</code> - Send Insteon Beep (0x30) to locate a switch</li>
+		<li><code>outlet-top-on</code> / <code>outlet-top-off</code> / <code>outlet-bottom-on</code> / <code>outlet-bottom-off</code> - Dual-Band Outlet independent control</li>
 	</ul>
 	</p>
 </script>

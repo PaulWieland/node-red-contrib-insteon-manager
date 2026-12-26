@@ -5,11 +5,11 @@
 /* Importing Libraries and types */
 import logger from 'debug';
 /* Configuring logging */
-const debug = logger('node-red-contrib-insteon:configMethods');
+const debug = logger('node-red-contrib-insteon-manager:configMethods');
 
-import { Red, NodeProperties } from 'node-red';
+import { NodeAPI as Red, NodeDef as NodeProperties, NodeMessage, Node } from 'node-red';
 import { InsteonModemConfigNode, InsteonDeviceConfigNode } from '../../types/types';
-import { Byte, Packet, InsteonDevice, Utilities } from 'insteon-plm';
+import { Byte, Packet, InsteonDevice, Utilities } from '../../plm/main';
 
 /* Interfaces */
 export interface DeviceConfigNodeProps extends NodeProperties {
@@ -55,7 +55,7 @@ export async function setupDevice(RED: Red, node: InsteonDeviceConfigNode, confi
 	// Checking to see if we have cached data
 	try{
 		node.cache = JSON.parse(config.cache);
-	}catch(e){
+	}catch (e: any){
 		node.cache = {};
 	}
 
@@ -81,12 +81,23 @@ export async function setupDevice(RED: Red, node: InsteonDeviceConfigNode, confi
 	// If not connected yet, wait for connection
 	if(!node.PLMConfigNode.plm.connected){
 		debug(`setupDevice ${config.address} ${config.name}: retry after PLM is ready`);
-		node.PLMConfigNode.plm.once('ready', _ => setupDevice(RED, node, config));
+		node.PLMConfigNode.plm.once('ready', _ => {
+			setupDevice(RED, node, config).catch((err: any) => {
+				node.log(`Device setup failed: ${err?.message || err}`);
+			});
+		});
 		return;
 	}
 	
 	// Instanciate the device for use
-	node.device = await node.PLMConfigNode.plm.getDeviceInstance(node.address, { debug: false, syncInfo: false, syncLinks: false, cache: node.cache });
+	try{
+		node.device = await node.PLMConfigNode.plm.getDeviceInstance(node.address, { debug: false, syncInfo: false, syncLinks: false, cache: node.cache } as any);
+	}catch (e: any){
+		node.emit('status', 'Device Unreachable');
+		node.log(`setupDevice failed for ${config.address}: ${e?.message || e}`);
+		debug(`setupDevice ${config.address} ${config.name}: failed (${e?.message || e})`);
+		return;
+	}
 
 	// Checking we have a device
 	if(!node.device){

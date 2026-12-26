@@ -1,0 +1,3612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Insteon Manager</title>
+<style>
+  :root {
+    /* Node-RED classic palette */
+    --nr-header: #1a1a1a;
+    --nr-header-border: #000000;
+    --nr-red: #8f0000;
+    --nr-red-bright: #ad1625;
+    --nr-red-hover: #c51c2d;
+    --nr-blue: #2e88c5;
+    --bg: #f3f3f3;
+    --panel: #ffffff;
+    --panel-2: #f7f7f7;
+    --border: #cccccc;
+    --border-light: #e2e2e2;
+    --text: #333333;
+    --muted: #666666;
+    --green: #2e7d32;
+    --yellow: #b45309;
+    --red: #c62828;
+    --radius: 4px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: "Helvetica Neue", Arial, Helvetica, sans-serif;
+    background: var(--bg); color: var(--text); font-size: 13px;
+  }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Node-RED Style Top Header */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; height: 42px; background: var(--nr-header); color: #eee;
+    border-bottom: 1px solid var(--nr-header-border); flex-shrink: 0; gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 15px; color: #fff; }
+  .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: #cc3333; }
+  .brand-dot.online { background: #55aa55; }
+  .plm-meta { font-size: 12px; color: #aaaaaa; font-weight: 400; }
+
+  nav { display: flex; gap: 2px; height: 100%; align-items: stretch; }
+  nav button {
+    background: transparent; color: #bbbbbb; border: none; border-bottom: 3px solid transparent;
+    padding: 0 14px; cursor: pointer; font-weight: 500; font-size: 13px;
+  }
+  nav button:hover { color: #ffffff; background: rgba(255,255,255,.06); }
+  nav button.active { color: #ffffff; border-bottom-color: var(--nr-red-bright); background: rgba(255,255,255,.08); }
+
+  .header-actions { display: flex; align-items: center; gap: 8px; }
+  header .btn {
+    background: #2b2b2b; color: #eeeeee; border: 1px solid #444444;
+  }
+  header .btn:hover { background: #383838; border-color: #666666; }
+  header .btn-primary {
+    background: var(--nr-red-bright); border-color: var(--nr-red); color: #ffffff;
+  }
+  header .btn-primary:hover { background: var(--nr-red-hover); border-color: var(--nr-red-bright); }
+
+  .btn {
+    background: #ffffff; color: #444444; border: 1px solid #cccccc;
+    padding: 5px 10px; border-radius: var(--radius); cursor: pointer; font-size: 12px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .btn:hover { background: #eeeeee; border-color: #bbbbbb; color: #222222; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-primary { background: var(--nr-red-bright); border-color: var(--nr-red); color: #ffffff; }
+  .btn-primary:hover { background: var(--nr-red-hover); border-color: var(--nr-red-bright); color: #ffffff; }
+  .btn-danger { color: #b71c1c; border-color: #e5a3a3; background: #fff5f5; }
+  .btn-danger:hover { background: #ffebee; border-color: #c62828; }
+  .btn-sm { padding: 3px 8px; font-size: 11.5px; }
+
+  /* Fixed-height Activity / Status Strip (prevents layout shift) */
+  #scan-banner {
+    display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 28px; flex-shrink: 0;
+    background: #ececec; border-bottom: 1px solid #d4d4d4; color: #777777; font-size: 12px; font-weight: 400;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  #scan-banner .spinner, #scan-banner .progress-track { visibility: hidden; }
+  #scan-banner.show {
+    background: #fff8e1; border-bottom-color: #ffe082; color: #5d4037; font-weight: 500;
+  }
+  #scan-banner.show .spinner, #scan-banner.show .progress-track { visibility: visible; }
+  .spinner {
+    display: inline-block; width: 13px; height: 13px; flex-shrink: 0;
+    border: 2px solid rgba(46, 136, 197, 0.25); border-top-color: var(--nr-blue);
+    border-radius: 50%; animation: spin .75s linear infinite;
+  }
+  .btn .spinner { width: 11px; height: 11px; border-width: 1.8px; }
+  .btn-primary .spinner { border-color: rgba(255,255,255,.35); border-top-color: #ffffff; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress-track { flex: 1; height: 6px; background: #e0e0e0; border-radius: 3px; overflow: hidden; position: relative; }
+  .progress-fill { height: 100%; background: var(--nr-blue); width: 0%; transition: width .2s; }
+  .progress-fill.indeterminate {
+    width: 35% !important; position: absolute; left: 0;
+    animation: indet 1.2s ease-in-out infinite;
+  }
+  @keyframes indet {
+    0% { left: -35%; }
+    100% { left: 100%; }
+  }
+
+  /* Linking Mode Banner */
+  #linking-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 8px 16px; background: #e3f2fd; border-bottom: 1px solid #90caf9;
+    color: #0d47a1; font-size: 12.5px; font-weight: 500;
+  }
+  #linking-banner.show { display: flex; }
+
+  /* Main Content */
+  main { flex: 1; display: flex; overflow: hidden; position: relative; }
+  .view { display: none; flex: 1; overflow: hidden; }
+  .view.active { display: flex; }
+
+  /* Area Map Layout */
+  .sidebar {
+    width: 270px; background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  .sidebar-header {
+    padding: 10px 12px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; font-weight: 600; color: #444;
+  }
+  .sidebar-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .device-card {
+    background: #ffffff; border: 1px solid #d0d0d0; border-left: 4px solid var(--nr-blue);
+    border-radius: var(--radius); padding: 7px 9px; cursor: grab;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .device-card:hover { background: #f8fbfd; border-color: var(--nr-blue); }
+  .device-card.selected { border-color: var(--nr-red-bright); box-shadow: 0 0 0 1px var(--nr-red-bright); }
+  .device-card-title { font-weight: 500; font-size: 12.5px; color: #222; }
+  .device-card-sub { font-size: 11px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: #aaaaaa; }
+  .dot.online { background: #55aa55; }
+  .dot.unlinked { background: #d97706; }
+  .dot.offline { background: #cc3333; }
+
+  .map-workspace { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .map-toolbar {
+    padding: 7px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .area-tabs { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .area-pill {
+    padding: 4px 11px; border-radius: var(--radius); border: 1px solid #cccccc;
+    background: #f7f7f7; color: #555555; cursor: pointer; font-size: 12px; font-weight: 500;
+  }
+  .area-pill:hover { background: #eeeeee; }
+  .area-pill.active { background: #ffffff; border-color: var(--nr-red-bright); color: var(--nr-red-bright); font-weight: 600; }
+
+  .map-stage-wrap {
+    flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center;
+    padding: 18px; background: #eaeaea;
+  }
+  /* Node-RED canvas grid look */
+  .map-stage {
+    position: relative; width: 100%; max-width: 1120px; aspect-ratio: 16 / 10;
+    background-color: #ffffff;
+    background-image:
+      linear-gradient(#eeeeee 1px, transparent 1px),
+      linear-gradient(90deg, #eeeeee 1px, transparent 1px);
+    background-size: 20px 20px;
+    border: 1px solid #cccccc; border-radius: var(--radius); overflow: hidden;
+    box-shadow: 0 2px 6px rgba(0,0,0,.08);
+    user-select: none;
+  }
+  .map-stage.drag-over { border-color: var(--nr-blue); box-shadow: inset 0 0 0 2px var(--nr-blue); }
+  .map-stage img.area-img {
+    width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block;
+  }
+  .map-empty-hint {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; pointer-events: none;
+    color: var(--muted); text-align: center; gap: 6px; padding: 20px;
+  }
+
+  /* Node-RED Flow-Node Style Pins on Area Map */
+  .map-pin {
+    position: absolute; transform: translate(-50%, -50%);
+    background: #ffffff; border: 1px solid #999999; border-left: 6px solid var(--nr-blue);
+    border-radius: 5px; padding: 4px 10px 4px 8px;
+    display: flex; align-items: center; gap: 6px; cursor: grab;
+    box-shadow: 0 2px 6px rgba(0,0,0,.18); white-space: nowrap;
+    touch-action: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .map-pin:hover { border-color: #444444; z-index: 10; }
+  .map-pin.selected { border-color: #ff7f0e; box-shadow: 0 0 0 2px rgba(255,127,14,.45), 0 2px 8px rgba(0,0,0,.22); z-index: 15; }
+  .map-pin.pulse { animation: pinPulse 1s ease-out; }
+  @keyframes pinPulse {
+    0% { box-shadow: 0 0 0 0 rgba(85,170,85,.85); }
+    100% { box-shadow: 0 0 0 16px rgba(85,170,85,0); }
+  }
+  .map-pin.is-on { background: #fffbeb; border-left-color: #d97706; }
+  .map-pin.dragging-out { opacity: .6; border-color: #c62828; border-left-color: #c62828; background: #ffebee; }
+  .sidebar.drop-remove { background: #fff5f5; box-shadow: inset 0 0 0 2px #c62828; }
+  .map-pin-label { font-size: 12px; font-weight: 500; color: #222222; }
+
+  /* Tables & Cards Views */
+  .page-scroll { flex: 1; overflow-y: auto; padding: 18px; max-width: 1200px; margin: 0 auto; width: 100%; }
+  .toolbar-row { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  input[type="text"], select, textarea {
+    background: #ffffff; color: var(--text); border: 1px solid #cccccc;
+    border-radius: var(--radius); padding: 6px 9px; font-size: 13px;
+  }
+  input[type="text"]:focus, select:focus, textarea:focus { outline: none; border-color: var(--nr-blue); }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: var(--radius); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border-light); font-size: 12.5px; }
+  th { background: var(--panel-2); color: #555555; font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; border-bottom: 1px solid var(--border); }
+  tr:hover td { background: #f5f9fc; }
+  a { color: var(--nr-blue); }
+
+  .badge {
+    display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 500;
+  }
+  .badge-blue { background: #e3f2fd; color: #1565c0; border: 1px solid #90caf9; }
+  .badge-green { background: #e8f5e9; color: #2e7d32; border: 1px solid #a5d6a7; }
+  .badge-red { background: #ffebee; color: #c62828; border: 1px solid #ef9a9a; }
+  .badge-gray { background: #f1f3f5; color: #555555; border: 1px solid #d0d7de; }
+  .badge-yellow { background: #fff8e1; color: #b45309; border: 1px solid #fcd34d; }
+  .badge-purple { background: #f3e8ff; color: #6b21a8; border: 1px solid #d8b4fe; }
+
+  /* Scenes Grid */
+  .scenes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .scene-card { background: var(--panel); border: 1px solid var(--border); border-top: 3px solid var(--nr-blue); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+
+  /* Device Inspector Tabs */
+  .drawer-tabs {
+    display: flex; align-items: stretch; gap: 2px; padding: 6px 8px 0 8px;
+    background: #e8e8e8; border-bottom: 1px solid var(--border);
+    overflow-x: auto; flex-shrink: 0;
+  }
+  .drawer-tab {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 8px; font-size: 11.5px; font-weight: 500;
+    background: #dcdcdc; color: #555555;
+    border: 1px solid #c6c6c6; border-bottom: none;
+    border-radius: 4px 4px 0 0; cursor: pointer; white-space: nowrap; max-width: 160px;
+  }
+  .drawer-tab:hover { background: #eeeeee; color: #222222; }
+  .drawer-tab.active {
+    background: #ffffff; color: #222222; border-color: var(--border);
+    border-top: 2px solid var(--nr-red-bright); margin-bottom: -1px; padding-bottom: 6px;
+  }
+  .drawer-tab-label { overflow: hidden; text-overflow: ellipsis; }
+  .drawer-tab-close {
+    font-size: 12px; line-height: 1; color: #888; padding: 0 2px; border-radius: 2px;
+  }
+  .drawer-tab-close:hover { background: rgba(0,0,0,.1); color: #222; }
+
+  /* Node-RED Tray Style Slide-Over Inspector */
+  #drawer {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 390px; max-width: 100%;
+    background: var(--panel); border-left: 1px solid var(--border);
+    box-shadow: -4px 0 16px rgba(0,0,0,.15);
+    transform: translateX(100%); transition: transform .18s ease;
+    display: flex; flex-direction: column; z-index: 30;
+  }
+  #drawer.open { transform: translateX(0); }
+  .drawer-header {
+    padding: 12px 16px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .drawer-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .drawer-body > * { min-width: 0; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field label { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .field input[type="text"],
+  .field input[type="number"],
+  .field select,
+  .field textarea { width: 100%; min-width: 0; max-width: 100%; }
+  .drawer-body select,
+  .drawer-body input[type="text"],
+  .drawer-body input[type="number"],
+  .drawer-body input[type="range"],
+  .drawer-body textarea { min-width: 0; max-width: 100%; }
+  .section-title { font-size: 11.5px; font-weight: 600; color: #555555; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border-light); }
+  .control-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  /* Modal */
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.4);
+    align-items: center; justify-content: center; z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    width: 420px; max-width: 92vw; padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.22);
+  }
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: #333333; color: #ffffff;
+    padding: 8px 16px; border-radius: var(--radius); font-size: 12.5px; z-index: 60;
+    box-shadow: 0 4px 12px rgba(0,0,0,.25); display: none;
+  }
+  .toast.show { display: block; }
+
+  /* Tap-to-Place active state */
+  .map-stage.placing-mode { cursor: crosshair; border-color: var(--nr-red-bright); box-shadow: inset 0 0 0 2px var(--nr-red-bright); }
+  #place-hint-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 14px; background: #fff3e0; border-bottom: 1px solid #ffcc80;
+    color: #e65100; font-size: 12px; font-weight: 500;
+  }
+  #place-hint-bar.show { display: flex; }
+
+  /* Mobile Responsive Pass */
+  @media (max-width: 860px) {
+    html, body { height: 100dvh; }
+    header {
+      height: auto; flex-wrap: wrap; padding: 8px 10px 0 10px; gap: 6px;
+    }
+    .brand { font-size: 14px; }
+    .plm-meta { display: none; }
+    .header-actions { gap: 5px; flex-wrap: wrap; }
+    .header-actions .btn { padding: 5px 8px; font-size: 11.5px; }
+    nav {
+      order: 3; width: 100%; height: auto; flex: 0 0 100%;
+      overflow-x: auto; -webkit-overflow-scrolling: touch;
+      border-top: 1px solid #2e2e2e; margin-top: 4px;
+    }
+    nav button { padding: 8px 12px; font-size: 12.5px; white-space: nowrap; flex: 0 0 auto; }
+
+    #linking-banner { flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px; }
+    #scan-banner { display: none; padding: 0 10px; gap: 8px; }
+    #scan-banner.show { display: flex; }
+    #scan-banner .progress-track { display: none; }
+    #scan-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+    #view-area-map.active { flex-direction: column-reverse; }
+    .sidebar {
+      width: 100%; max-height: 30vh; border-right: none; border-top: 1px solid var(--border);
+    }
+    .map-stage-wrap { padding: 10px; }
+    .map-toolbar { padding: 6px 10px; }
+
+    .page-scroll { padding: 12px; }
+    .scenes-grid { grid-template-columns: 1fr; }
+    .toolbar-row > * { flex: 1 1 auto; }
+    th, td { padding: 7px 8px; font-size: 12px; }
+
+    #drawer { width: 100%; }
+    .btn { min-height: 32px; }
+    .btn-sm { min-height: 28px; padding: 4px 9px; }
+    .drawer-tab { padding: 7px 10px; }
+    .drawer-tab-close { padding: 2px 5px; font-size: 14px; }
+    input[type="text"], select, textarea { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span id="plm-dot" class="brand-dot"></span>
+    <span>Insteon Manager</span>
+    <span id="plm-meta" class="plm-meta">Loading cache...</span>
+  </div>
+  <nav id="main-nav">
+    <button data-tab="area-map">Area Map</button>
+    <button data-tab="devices">Devices</button>
+    <button data-tab="scenes">Scenes</button>
+    <button data-tab="plm">PLM Links</button>
+  </nav>
+  <div class="header-actions">
+    <button id="btn-scan-all" class="btn">Scan Online</button>
+    <button id="btn-link-mode" class="btn">Link via Set Button</button>
+    <button id="btn-add-device" class="btn btn-primary">+ Add by ID</button>
+    <a href="/" class="btn" style="text-decoration:none;">Node-RED</a>
+  </div>
+</header>
+
+<div id="linking-banner">
+  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+    <span class="spinner"></span>
+    <span><strong>PLM Linking Mode Active</strong> <span id="linking-meta" class="mono" style="opacity:0.9;"></span> — Press and hold the <strong>Set</strong> button on each Insteon device until it beeps/flashes. Stays active until you exit or the 10-minute timer expires.</span>
+  </div>
+  <button id="btn-cancel-linking" class="btn btn-sm btn-danger">Exit Linking Mode</button>
+</div>
+
+<div id="scan-banner">
+  <span class="spinner"></span>
+  <span id="scan-text">Ready</span>
+  <div class="progress-track"><div id="scan-fill" class="progress-fill"></div></div>
+</div>
+
+<main>
+  <!-- VIEW 1: AREA MAP -->
+  <section id="view-area-map" class="view">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <span>Unplaced Devices</span>
+        <span id="unplaced-count" class="badge badge-gray">0</span>
+      </div>
+      <div id="unplaced-list" class="sidebar-list"></div>
+    </aside>
+    <div class="map-workspace">
+      <div class="map-toolbar">
+        <div id="area-tabs" class="area-tabs"></div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input type="file" id="area-file-input" accept="image/*" style="display:none;">
+          <button id="btn-upload-map" class="btn btn-sm">Upload Area Plan</button>
+          <button id="btn-add-area" class="btn btn-sm">+ Area</button>
+          <button id="btn-delete-area" class="btn btn-sm btn-danger">Delete Area</button>
+        </div>
+      </div>
+      <div id="place-hint-bar">
+        <span id="place-hint-text">Tap anywhere on the area map to place device</span>
+        <button id="btn-cancel-place" class="btn btn-sm">Cancel</button>
+      </div>
+      <div class="map-stage-wrap">
+        <div id="map-stage" class="map-stage">
+          <div id="map-empty-hint" class="map-empty-hint">
+            <div style="font-size:15px; font-weight:600; color:var(--text);">Drag devices here from the left sidebar</div>
+            <div>Upload an area plan image above, or place devices directly on the grid. Positions save automatically.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 2: DEVICES -->
+  <section id="view-devices" class="view">
+    <div class="page-scroll">
+      <div class="toolbar-row">
+        <input id="dev-search" type="text" placeholder="Search name, address, model, area, room..." style="flex:1; min-width:200px;">
+        <select id="dev-area-filter">
+          <option value="all">All Areas</option>
+        </select>
+        <select id="dev-room-filter">
+          <option value="all">All Rooms</option>
+        </select>
+        <select id="dev-role-filter">
+          <option value="all">All Wiring</option>
+          <option value="load">Wired Load</option>
+          <option value="remote">Remote (No Load)</option>
+        </select>
+        <select id="dev-status-filter">
+          <option value="all">All Statuses</option>
+          <option value="online">Online</option>
+          <option value="offline">Offline / No Response</option>
+          <option value="unknown">Not Scanned Yet</option>
+        </select>
+        <span id="dev-filter-summary" style="font-size:12px; color:var(--muted); display:none; align-items:center; gap:6px;"></span>
+      </div>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>Name</th>
+            <th>Address</th>
+            <th>Model</th>
+            <th>Quick Control</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="devices-tbody"></tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: PLM LINKS -->
+  <section id="view-plm" class="view">
+    <div class="page-scroll">
+      <div class="toolbar-row" style="justify-content:space-between;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button id="btn-plm-sync" class="btn">Re-Sync PLM EEPROM</button>
+          <button id="btn-plm-dedupe" class="btn btn-primary" style="display:none;">Clean Duplicate Links</button>
+          <button id="btn-backup-export" class="btn">Export Backup (.json)</button>
+          <button id="btn-backup-import" class="btn">Restore / Migrate Backup</button>
+          <span id="plm-dup-note" style="font-size:12px; color:#b45309; font-weight:500;"></span>
+        </div>
+        <span id="plm-last-sync" style="font-size:12px; color:var(--muted);"></span>
+      </div>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>PLM Role</th>
+            <th>Device</th>
+            <th>Scene / Group</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="plm-links-tbody"></tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: SCENES -->
+  <section id="view-scenes" class="view">
+    <div class="page-scroll">
+      <div class="toolbar-row">
+        <input id="scene-search" type="text" placeholder="Search scene name, group, area, room, notes, or device..." style="flex:1; min-width:200px;">
+        <select id="scene-area-filter">
+          <option value="all">All Areas</option>
+        </select>
+        <select id="scene-room-filter">
+          <option value="all">All Rooms</option>
+        </select>
+        <label id="scene-show-hidden-wrap" style="display:none; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer; white-space:nowrap;">
+          <input id="scene-show-hidden" type="checkbox">
+          <span id="scene-show-hidden-label">Show backlight scenes</span>
+        </label>
+        <span id="scene-filter-summary" style="font-size:12px; color:var(--muted); display:none; align-items:center; gap:6px;"></span>
+        <button id="btn-discover-scenes" class="btn">↻ Discover</button>
+        <button id="btn-create-scene" class="btn btn-primary">+ Create Scene</button>
+      </div>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Group</th>
+            <th>Members</th>
+            <th>Quick Control</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="scenes-tbody"></tbody>
+      </table>
+      </div>
+      <div id="adoptable-scenes-wrap" style="margin-top:24px; display:none;">
+        <div class="section-title">Discovered Scenes (Ready to Adopt)</div>
+        <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Suggested Name</th>
+              <th>Source</th>
+              <th>Members</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="adoptable-scenes-tbody"></tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE-OVER DEVICE INSPECTOR -->
+  <aside id="drawer">
+    <div id="drawer-tabs" class="drawer-tabs"></div>
+    <div class="drawer-header">
+      <div style="min-width:0;">
+        <div id="drawer-title" style="font-weight:600; font-size:15px; overflow:hidden; text-overflow:ellipsis;">Device</div>
+        <div id="drawer-addr" style="font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis;"></div>
+      </div>
+      <button id="btn-close-drawer" class="btn btn-sm" style="flex-shrink:0;" title="Close all tabs">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+</main>
+
+<!-- BACKUP / RESTORE MODAL -->
+<div id="restore-modal" class="modal-backdrop">
+  <div class="modal" style="width:520px; max-height:88vh; overflow-y:auto;">
+    <div style="font-weight:600; font-size:15px;">Restore / Migrate PLM Backup</div>
+    <div class="field">
+      <label>Backup File (.json)</label>
+      <input id="restore-file-input" type="file" accept="application/json,.json">
+    </div>
+    <div id="restore-preview" style="display:none; background:var(--panel-2); border:1px solid var(--border-light); border-radius:4px; padding:10px; font-size:12px; display:none; flex-direction:column; gap:6px;">
+      <div id="restore-summary"></div>
+      <div id="restore-plm-diff" style="color:#b45309; font-weight:500;"></div>
+    </div>
+    <div id="restore-options" style="display:none; flex-direction:column; gap:8px;">
+      <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+        <input id="opt-restore-plm" type="checkbox" checked>
+        <span>Write link database to current PLM EEPROM</span>
+      </label>
+      <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+        <input id="opt-migrate-devices" type="checkbox" checked>
+        <span>Update device EEPROMs (swap old PLM ID → new PLM ID)</span>
+      </label>
+      <div class="field">
+        <label>Old PLM Address to Replace (optional override)</label>
+        <input id="opt-old-plm" type="text" placeholder="AA.BB.CC">
+      </div>
+    </div>
+    <div id="restore-result" style="display:none; background:#f8fafc; border:1px solid var(--border); border-radius:4px; padding:10px; font-size:12px; max-height:200px; overflow-y:auto;"></div>
+    <div id="restore-error" style="color:#c62828; font-size:12px; display:none;"></div>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button id="btn-cancel-restore" class="btn">Close</button>
+      <button id="btn-run-restore" class="btn btn-primary" disabled>Run Restore</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD DEVICE MODAL -->
+<div id="add-modal" class="modal-backdrop">
+  <div class="modal">
+    <div style="font-weight:600; font-size:15px;">Add / Link Insteon Device</div>
+    <div style="font-size:12px; color:var(--muted);">
+      If the device is already linked in the PLM EEPROM, it will be imported without creating a duplicate link.
+    </div>
+    <div class="field">
+      <label>Insteon Address</label>
+      <input id="add-addr" type="text" placeholder="AA.BB.CC">
+    </div>
+    <div class="field">
+      <label>Friendly Name</label>
+      <input id="add-name" type="text" placeholder="Kitchen Island Master">
+    </div>
+    <div style="display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:8px;">
+      <div class="field">
+        <label>Area (optional)</label>
+        <input id="add-area" type="text" list="insteon-areas-datalist" placeholder="Main">
+      </div>
+      <div class="field">
+        <label>Room (optional)</label>
+        <input id="add-room" type="text" list="insteon-rooms-datalist" placeholder="Kitchen">
+      </div>
+    </div>
+    <div id="add-error" style="color:#c62828; font-size:12px; display:none;"></div>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button id="btn-cancel-add" class="btn">Cancel</button>
+      <button id="btn-confirm-add" class="btn btn-primary">Link &amp; Save</button>
+    </div>
+  </div>
+</div>
+
+<datalist id="insteon-areas-datalist"></datalist>
+<datalist id="insteon-rooms-datalist"></datalist>
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const API = 'insteon-manager/api';
+  let connected = false;
+  let linking = { active: false };
+  let state = { areas: [], devices: {}, scenes: {}, plm: { links: [] } };
+  let flowNodes = { devices: {}, scenes: {} };
+  let route = { tab: 'area-map', area: null, device: null, scene: null, open: [], search: '', status: 'all', areaFilter: 'all', roomFilter: 'all', roleFilter: 'all', sceneSearch: '', sceneAreaFilter: 'all', sceneRoomFilter: 'all', showHiddenScenes: false, linkView: 'semantic' };
+  let scanning = false;
+  let placingAddress = null;
+
+  function setPlacingDevice(addr) {
+    placingAddress = addr || null;
+    const bar = document.getElementById('place-hint-bar');
+    const stageEl = document.getElementById('map-stage');
+    if (placingAddress) {
+      const dev = state.devices[placingAddress];
+      document.getElementById('place-hint-text').textContent = `Tap anywhere on the area map to place ${dev?.name || placingAddress}`;
+      bar.classList.add('show');
+      stageEl.classList.add('placing-mode');
+    } else {
+      bar.classList.remove('show');
+      stageEl.classList.remove('placing-mode');
+    }
+  }
+
+  // ---------- URL State Synchronization ----------
+  function isSceneTabToken(tok) {
+    return typeof tok === 'string' && tok.startsWith('scene:');
+  }
+
+  function normalizeTabToken(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return '';
+    if (t.toLowerCase().startsWith('scene:')) return `scene:${t.slice(6).toLowerCase()}`;
+    return t.toUpperCase();
+  }
+
+  function parseRouteFromHash() {
+    const raw = (window.location.hash || '#/area-map').slice(1);
+    const [pathPart, queryPart] = raw.split('?');
+    const rawTab = (pathPart || '/area-map').replace(/^\//, '') || 'area-map';
+    const tab = rawTab === 'floor-map' ? 'area-map' : rawTab;
+    const validTabs = ['area-map', 'devices', 'scenes', 'plm'];
+    const params = new URLSearchParams(queryPart || '');
+    const scene = params.get('scene') ? params.get('scene').trim().toLowerCase() : null;
+    const device = (!scene && params.get('device')) ? params.get('device').trim().toUpperCase() : null;
+    const openRaw = (params.get('open') || '').split(',').map(normalizeTabToken).filter(Boolean);
+    const activeTok = scene ? `scene:${scene}` : device;
+    if (activeTok && !openRaw.includes(activeTok)) openRaw.push(activeTok);
+    return {
+      tab: validTabs.includes(tab) ? tab : 'area-map',
+      area: params.get('area') || params.get('floor') || null,
+      device,
+      scene,
+      open: openRaw,
+      search: params.get('search') || '',
+      status: params.get('status') || 'all',
+      areaFilter: params.get('areaFilter') || params.get('floorFilter') || 'all',
+      roomFilter: params.get('roomFilter') || 'all',
+      roleFilter: params.get('roleFilter') || 'all',
+      sceneSearch: params.get('sceneSearch') || '',
+      sceneAreaFilter: params.get('sceneAreaFilter') || params.get('sceneFloorFilter') || 'all',
+      sceneRoomFilter: params.get('sceneRoomFilter') || 'all',
+      showHiddenScenes: params.get('showHidden') === '1',
+      linkView: params.get('linkView') === 'group' ? 'group' : 'semantic'
+    };
+  }
+
+  function syncUrl(patch, replace = false) {
+    let nextOpen = Array.isArray(patch.open) ? patch.open.map(normalizeTabToken).filter(Boolean) : [...(route.open || [])];
+    const nextPatch = { ...patch };
+
+    if (nextPatch.scene) {
+      const scKey = String(nextPatch.scene).trim().toLowerCase();
+      nextPatch.scene = scKey;
+      nextPatch.device = null;
+      const tok = `scene:${scKey}`;
+      if (!nextOpen.includes(tok)) nextOpen.push(tok);
+    } else if (nextPatch.device) {
+      const addr = String(nextPatch.device).trim().toUpperCase();
+      nextPatch.device = addr;
+      nextPatch.scene = null;
+      if (!nextOpen.includes(addr)) nextOpen.push(addr);
+    } else if (nextPatch.device === null && nextPatch.scene === null && nextPatch.open === undefined) {
+      nextOpen = [];
+    } else if (nextPatch.device === null && !route.scene && nextPatch.open === undefined) {
+      nextOpen = [];
+    }
+
+    route = { ...route, ...nextPatch, open: nextOpen };
+    const params = new URLSearchParams();
+    if (route.area) params.set('area', route.area);
+    if (route.scene) params.set('scene', route.scene);
+    else if (route.device) params.set('device', route.device);
+    if (route.open && route.open.length > 1) params.set('open', route.open.join(','));
+    if (route.search) params.set('search', route.search);
+    if (route.status && route.status !== 'all') params.set('status', route.status);
+    if (route.areaFilter && route.areaFilter !== 'all') params.set('areaFilter', route.areaFilter);
+    if (route.roomFilter && route.roomFilter !== 'all') params.set('roomFilter', route.roomFilter);
+    if (route.roleFilter && route.roleFilter !== 'all') params.set('roleFilter', route.roleFilter);
+    if (route.sceneSearch) params.set('sceneSearch', route.sceneSearch);
+    if (route.sceneAreaFilter && route.sceneAreaFilter !== 'all') params.set('sceneAreaFilter', route.sceneAreaFilter);
+    if (route.sceneRoomFilter && route.sceneRoomFilter !== 'all') params.set('sceneRoomFilter', route.sceneRoomFilter);
+    if (route.showHiddenScenes) params.set('showHidden', '1');
+    if (route.linkView === 'group') params.set('linkView', 'group');
+    const qs = params.toString();
+    const newHash = `#/${route.tab}${qs ? '?' + qs : ''}`;
+    if (window.location.hash !== newHash) {
+      if (replace) history.replaceState(null, '', newHash);
+      else history.pushState(null, '', newHash);
+    }
+    renderAll();
+  }
+
+  window.addEventListener('popstate', () => {
+    route = parseRouteFromHash();
+    renderAll();
+  });
+
+  // ---------- Helpers ----------
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 3200);
+  }
+
+  function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, s => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[s]));
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return 'Never';
+    try { return new Date(iso).toLocaleString(); } catch { return iso; }
+  }
+
+  function getActiveArea() {
+    if (!state.areas.length) return null;
+    return state.areas.find(a => a.id === route.area) || state.areas[0];
+  }
+
+  function statusDotClass(dev) {
+    if (dev.unlinked) return 'dot unlinked';
+    if (dev.online === true) return 'dot online';
+    if (dev.online === false) return 'dot offline';
+    return 'dot';
+  }
+
+  function getSavedAreas() {
+    const set = new Set();
+    (state.areas || []).forEach(a => { if (a.name) set.add(a.name.trim()); });
+    Object.values(state.devices || {}).forEach(d => { if (d.areaName) set.add(d.areaName.trim()); });
+    Object.values(state.scenes || {}).forEach(s => { if (s.areaName) set.add(s.areaName.trim()); });
+    return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }
+
+  function getAssignedDeviceAreas() {
+    const set = new Set();
+    Object.values(state.devices || {}).forEach(d => {
+      const label = getDeviceAreaLabel(d);
+      if (label) set.add(label);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  function getAssignedDeviceRooms(areaFilter = 'all') {
+    const set = new Set();
+    Object.values(state.devices || {}).forEach(d => {
+      if (areaFilter !== 'all' && getDeviceAreaLabel(d) !== areaFilter) return;
+      const room = (d.room || '').trim();
+      if (room) set.add(room);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  function isHiddenScene(sc) {
+    return !!(sc && (sc.hidden || sc.kind === 'keypad-backlight'));
+  }
+
+  function getAssignedSceneAreas() {
+    const set = new Set();
+    Object.values(state.scenes || {}).forEach(s => {
+      if (!route.showHiddenScenes && isHiddenScene(s)) return;
+      const label = (s.areaName || '').trim();
+      if (label) set.add(label);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  function getAssignedSceneRooms(areaFilter = 'all') {
+    const set = new Set();
+    Object.values(state.scenes || {}).forEach(s => {
+      if (!route.showHiddenScenes && isHiddenScene(s)) return;
+      if (areaFilter !== 'all' && (s.areaName || '').trim() !== areaFilter) return;
+      const room = (s.room || '').trim();
+      if (room) set.add(room);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  function getSavedRooms() {
+    const set = new Set();
+    Object.values(state.devices || {}).forEach(d => { if (d.room) set.add(d.room.trim()); });
+    Object.values(state.scenes || {}).forEach(s => { if (s.room) set.add(s.room.trim()); });
+    return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }
+
+  function refreshOrgDatalists() {
+    const areasEl = document.getElementById('insteon-areas-datalist');
+    if (areasEl) {
+      areasEl.innerHTML = getSavedAreas().map(a => `<option value="${esc(a)}">`).join('');
+    }
+    const roomsEl = document.getElementById('insteon-rooms-datalist');
+    if (roomsEl) {
+      roomsEl.innerHTML = getSavedRooms().map(r => `<option value="${esc(r)}">`).join('');
+    }
+  }
+
+  function roleBadgeHtml(dev) {
+    if (dev.role === 'remote') {
+      return ' <span class="badge badge-purple" title="No wired load (virtual 3-way remote)">Remote</span>';
+    }
+    return '';
+  }
+
+  function getLinkedPeerDevices(dev) {
+    const plmAddr = (state.plm?.address || '').toUpperCase();
+    const peers = new Set();
+    for (const l of (dev.links || [])) {
+      if (!l.Type?.active) continue;
+      const addr = (l.deviceAddress || '').toUpperCase();
+      if (!addr || addr === '00.00.00' || addr === plmAddr || addr === dev.address) continue;
+      peers.add(addr);
+    }
+    return [...peers];
+  }
+
+  function getDeviceAreaLabel(dev) {
+    const areaObj = state.areas.find(a => a.id === dev.areaId);
+    return (dev.areaName || (areaObj ? areaObj.name : '')).trim();
+  }
+
+  function formatFullDeviceName(dev) {
+    const parts = [getDeviceAreaLabel(dev), dev.room, dev.name || dev.address].map(v => (v || '').trim()).filter(Boolean);
+    return parts.join(' / ');
+  }
+
+  function formatFullSceneName(sc) {
+    const parts = [sc.areaName, sc.room, sc.name || `Scene ${sc.group}`].map(v => (v || '').trim()).filter(Boolean);
+    return parts.join(' / ');
+  }
+
+  function formatDeviceRef(addr) {
+    const a = String(addr || '').toUpperCase();
+    if (state.plm?.address && a === state.plm.address.toUpperCase()) {
+      return `${a} — PLM (${state.plm.path || 'Modem'})`;
+    }
+    const dev = state.devices[a];
+    if (!dev) return a;
+    const model = dev.description || dev.model;
+    const displayName = (dev.name && dev.name.toUpperCase() !== a) ? formatFullDeviceName(dev) : '';
+    if (displayName) return `${a} — ${displayName}${model ? ` (${model})` : ''}`;
+    return `${a}${model ? ` (${model})` : ''}`;
+  }
+
+  let activeOps = 0;
+  let clientOpMessage = '';
+  let backendQueue = { active: false, current: null, pending: 0 };
+
+  function renderActivityBanner() {
+    if (scanning) return;
+    const banner = document.getElementById('scan-banner');
+    const fill = document.getElementById('scan-fill');
+    const textEl = document.getElementById('scan-text');
+    if (backendQueue.active || backendQueue.pending > 0) {
+      const suffix = backendQueue.pending > 0 ? ` (${backendQueue.pending} queued)` : '';
+      textEl.textContent = `${backendQueue.current || 'Communicating with PLM...'}${suffix}`;
+      fill.classList.add('indeterminate');
+      banner.classList.add('show');
+    } else if (activeOps > 0) {
+      textEl.textContent = clientOpMessage || 'Working...';
+      fill.classList.add('indeterminate');
+      banner.classList.add('show');
+    } else {
+      fill.classList.remove('indeterminate');
+      fill.style.width = '0%';
+      textEl.textContent = 'Ready';
+      banner.classList.remove('show');
+    }
+  }
+
+  function startActivity(message) {
+    activeOps++;
+    clientOpMessage = message;
+    renderActivityBanner();
+  }
+
+  function stopActivity() {
+    activeOps = Math.max(0, activeOps - 1);
+    if (activeOps === 0) clientOpMessage = '';
+    renderActivityBanner();
+  }
+
+  async function withBusy(btn, busyLabel, bannerMsg, fn) {
+    const origHtml = btn ? btn.innerHTML : null;
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> ${esc(busyLabel)}`;
+    }
+    startActivity(bannerMsg);
+    try {
+      return await fn();
+    } finally {
+      stopActivity();
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  }
+
+  async function apiFetch(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  // ---------- Load Instant Cached State ----------
+  async function loadState() {
+    const data = await apiFetch(`${API}/state`);
+    connected = !!data.connected;
+    linking = data.linking || { active: false };
+    if (data.queue) {
+      backendQueue = data.queue;
+      renderActivityBanner();
+    }
+    state = data.state || state;
+    flowNodes = data.flowNodes || { devices: {}, scenes: {} };
+    if (!route.area && state.areas.length) {
+      route.area = state.areas[0].id;
+    }
+    await fetchDiscoveredScenes();
+    renderAll();
+  }
+
+  // ---------- Live SSE Stream ----------
+  let sseConnectedOnce = false;
+  function connectSSE() {
+    const es = new EventSource(`${API}/events`);
+    es.addEventListener('connected', () => {
+      if (sseConnectedOnce) loadState();
+      sseConnectedOnce = true;
+    });
+    es.addEventListener('plm-status', (e) => {
+      const d = JSON.parse(e.data);
+      connected = !!d.connected;
+      renderHeader();
+    });
+    es.addEventListener('linking-status', (e) => {
+      const prevActive = !!linking?.active;
+      linking = JSON.parse(e.data);
+      renderHeader();
+      if (prevActive && !linking?.active) {
+        if (linking.reason === 'timeout') {
+          toast(linking.syncedCount > 0
+            ? `PLM Linking Mode timed out after 10 min — syncing ${linking.syncedCount} linked device(s)...`
+            : 'PLM Linking Mode timed out after 10 minutes');
+        } else if (linking.reason === 'disconnected') {
+          toast('PLM Linking Mode stopped (PLM disconnected)');
+        }
+      }
+    });
+    es.addEventListener('linking-completed', (e) => {
+      const d = JSON.parse(e.data);
+      if (d && d.device) {
+        state.devices[d.device.address] = d.device;
+        const label = d.device.description || d.device.model || d.device.address;
+        if (d.continuous || linking?.active) {
+          toast(`Linked ${label} (${d.device.address}) — ready for next device`);
+        } else {
+          toast(`Linked ${label} (${d.device.address})! Syncing EEPROM...`);
+        }
+        syncUrl({ device: d.device.address });
+        const nameInput = document.getElementById('d-name');
+        if (nameInput) {
+          nameInput.focus();
+          nameInput.select();
+        }
+      }
+      loadState();
+    });
+    es.addEventListener('queue-status', (e) => {
+      backendQueue = JSON.parse(e.data) || { active: false, current: null, pending: 0 };
+      renderActivityBanner();
+    });
+    es.addEventListener('state-updated', () => loadState());
+    es.addEventListener('device-updated', (e) => {
+      const dev = JSON.parse(e.data);
+      state.devices[dev.address] = dev;
+      renderAll();
+    });
+    es.addEventListener('packet', (e) => {
+      const p = JSON.parse(e.data);
+      const pin = document.querySelector(`.map-pin[data-address="${p.from}"]`);
+      if (pin) {
+        pin.classList.remove('pulse');
+        void pin.offsetWidth;
+        pin.classList.add('pulse');
+      }
+    });
+    es.onerror = () => {
+      es.close();
+      setTimeout(connectSSE, 3000);
+    };
+  }
+
+  // ---------- Rendering ----------
+  function renderAll() {
+    renderHeader();
+    refreshOrgDatalists();
+    document.querySelectorAll('#main-nav button').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === route.tab);
+    });
+    document.querySelectorAll('.view').forEach(v => {
+      v.classList.toggle('active', v.id === `view-${route.tab}`);
+    });
+
+    if (route.tab === 'area-map') renderAreaMap();
+    if (route.tab === 'devices') renderDevicesTable();
+    if (route.tab === 'plm') renderPlmTable();
+    if (route.tab === 'scenes') renderScenes();
+    renderDrawer();
+  }
+
+  let linkingCountdownTimer = null;
+  function updateLinkingBannerMeta() {
+    const metaEl = document.getElementById('linking-meta');
+    if (!metaEl) return;
+    if (!linking?.active) {
+      metaEl.textContent = '';
+      return;
+    }
+    const parts = [];
+    if (linking.expiresAt) {
+      const remMs = Math.max(0, new Date(linking.expiresAt).getTime() - Date.now());
+      const totalSec = Math.ceil(remMs / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = String(totalSec % 60).padStart(2, '0');
+      parts.push(`${mins}:${secs} left`);
+    }
+    const count = Array.isArray(linking.linkedDevices) ? linking.linkedDevices.length : 0;
+    if (count > 0) parts.push(`${count} linked`);
+    metaEl.textContent = parts.length ? `(${parts.join(' · ')})` : '';
+  }
+
+  function renderHeader() {
+    const dot = document.getElementById('plm-dot');
+    dot.className = `brand-dot${connected ? ' online' : ''}`;
+    const plmAddr = state.plm?.address || 'Not connected';
+    const linkCount = state.plm?.links?.length ?? 0;
+    const devCount = Object.keys(state.devices || {}).length;
+    document.getElementById('plm-meta').textContent =
+      `${connected ? 'PLM Online' : 'PLM Disconnected'} · ${plmAddr} · ${devCount} devices · ${linkCount} PLM links`;
+    document.getElementById('linking-banner').classList.toggle('show', !!linking?.active);
+    const linkBtn = document.getElementById('btn-link-mode');
+    if (linkBtn) linkBtn.disabled = !!linking?.active;
+
+    updateLinkingBannerMeta();
+    if (linking?.active && !linkingCountdownTimer) {
+      linkingCountdownTimer = setInterval(updateLinkingBannerMeta, 1000);
+    } else if (!linking?.active && linkingCountdownTimer) {
+      clearInterval(linkingCountdownTimer);
+      linkingCountdownTimer = null;
+    }
+  }
+
+  function renderAreaMap() {
+    const area = getActiveArea();
+    const tabsEl = document.getElementById('area-tabs');
+    tabsEl.innerHTML = state.areas.map(a =>
+      `<button class="area-pill${area && a.id === area.id ? ' active' : ''}" data-area-id="${esc(a.id)}">${esc(a.name)}</button>`
+    ).join('');
+    tabsEl.querySelectorAll('.area-pill').forEach(btn => {
+      btn.onclick = () => syncUrl({ area: btn.dataset.areaId });
+    });
+
+    document.getElementById('btn-delete-area').disabled = state.areas.length <= 1;
+
+    const allDevices = Object.values(state.devices).sort((a, b) => (a.name || a.address).localeCompare(b.name || b.address));
+    const unplaced = allDevices.filter(d => !d.areaId || d.x == null || d.y == null);
+    const placedOnArea = area ? allDevices.filter(d => d.areaId === area.id && d.x != null && d.y != null) : [];
+
+    document.getElementById('unplaced-count').textContent = String(unplaced.length);
+    const listEl = document.getElementById('unplaced-list');
+    if (unplaced.length === 0) {
+      listEl.innerHTML = `<div style="padding:16px; color:var(--muted); text-align:center;">All devices are placed on an area map.</div>`;
+    } else {
+      const activeAreaName = (area?.name || '').trim().toLowerCase();
+      const byArea = new Map();
+      for (const d of unplaced) {
+        const aKey = (getDeviceAreaLabel(d) || '').trim() || 'Unassigned';
+        const rKey = (d.room || '').trim() || 'No Room';
+        if (!byArea.has(aKey)) byArea.set(aKey, new Map());
+        const roomMap = byArea.get(aKey);
+        if (!roomMap.has(rKey)) roomMap.set(rKey, []);
+        roomMap.get(rKey).push(d);
+      }
+
+      const sortedAreas = [...byArea.keys()].sort((a, b) => {
+        if (a === 'Unassigned') return 1;
+        if (b === 'Unassigned') return -1;
+        if (activeAreaName) {
+          const aMatch = a.toLowerCase() === activeAreaName;
+          const bMatch = b.toLowerCase() === activeAreaName;
+          if (aMatch && !bMatch) return -1;
+          if (bMatch && !aMatch) return 1;
+        }
+        return a.localeCompare(b);
+      });
+
+      const renderCard = (d) => `
+        <div class="device-card${route.device === d.address ? ' selected' : ''}" draggable="true" data-address="${esc(d.address)}">
+          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+            <span class="${statusDotClass(d)}"></span>
+            <div style="min-width:0;">
+              <div class="device-card-title" style="overflow:hidden; text-overflow:ellipsis;">${esc(d.name || d.address)}</div>
+              <div class="device-card-sub">${esc(d.address)}${d.model ? ' · ' + esc(d.model) : ''}</div>
+            </div>
+          </div>
+          <button class="btn btn-sm" data-place-addr="${esc(d.address)}" title="Tap to place on area map" style="padding:2px 7px; font-size:11px;">Place</button>
+        </div>
+      `;
+
+      listEl.innerHTML = sortedAreas.map(areaName => {
+        const roomMap = byArea.get(areaName);
+        const areaTotal = [...roomMap.values()].reduce((acc, arr) => acc + arr.length, 0);
+        const sortedRooms = [...roomMap.keys()].sort((a, b) => {
+          if (a === 'No Room') return 1;
+          if (b === 'No Room') return -1;
+          return a.localeCompare(b);
+        });
+        const roomsHtml = sortedRooms.map(roomName => {
+          const devs = roomMap.get(roomName);
+          const showRoomHeader = !(sortedRooms.length === 1 && roomName === 'No Room');
+          return `
+            ${showRoomHeader ? `<div style="font-size:11px; font-weight:600; color:var(--muted); padding:4px 4px 2px 4px; display:flex; justify-content:space-between;"><span>${esc(roomName)}</span><span>${devs.length}</span></div>` : ''}
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              ${devs.map(renderCard).join('')}
+            </div>
+          `;
+        }).join('');
+        return `
+          <div style="display:flex; flex-direction:column; gap:4px; margin-bottom:8px;">
+            <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#444; background:var(--panel-2); border:1px solid var(--border-light); border-radius:3px; padding:4px 8px; display:flex; justify-content:space-between; align-items:center;">
+              <span>${esc(areaName)}</span>
+              <span class="badge badge-gray" style="font-size:10px; padding:0 5px;">${areaTotal}</span>
+            </div>
+            ${roomsHtml}
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.device-card').forEach(card => {
+        card.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData('text/plain', card.dataset.address);
+        });
+        card.addEventListener('click', (e) => {
+          if (e.target.dataset.placeAddr) {
+            e.stopPropagation();
+            setPlacingDevice(e.target.dataset.placeAddr);
+          } else {
+            syncUrl({ device: card.dataset.address });
+          }
+        });
+      });
+    }
+
+    const stage = document.getElementById('map-stage');
+    stage.querySelectorAll('.map-pin, img.area-img').forEach(el => el.remove());
+
+    const hint = document.getElementById('map-empty-hint');
+    if (area && area.imageUrl) {
+      const img = document.createElement('img');
+      img.className = 'area-img';
+      img.src = area.imageUrl;
+      stage.prepend(img);
+      hint.style.display = 'none';
+    } else {
+      hint.style.display = placedOnArea.length ? 'none' : 'flex';
+    }
+
+    placedOnArea.forEach(d => {
+      const pin = document.createElement('div');
+      const isOn = typeof d.level === 'number' && d.level > 0;
+      pin.className = `map-pin${route.device === d.address ? ' selected' : ''}${isOn ? ' is-on' : ''}`;
+      pin.dataset.address = d.address;
+      pin.style.left = `${d.x}%`;
+      pin.style.top = `${d.y}%`;
+      const stateTag = typeof d.level === 'number'
+        ? (d.level > 0 ? `<span class="badge badge-yellow" style="padding:0 4px; font-size:10px;">${d.level}%</span>` : '')
+        : '';
+      pin.innerHTML = `<span class="${statusDotClass(d)}"></span><span class="map-pin-label">${esc(d.name || d.address)}</span>${stateTag}${d.role === 'remote' ? '<span class="badge badge-purple" style="padding:0 4px; font-size:10px;" title="Remote (no load)">R</span>' : ''}`;
+
+      // Smooth pointer drag to reposition on area map (or drag outside map to unplace)
+      let dragging = false, moved = false, startX = 0, startY = 0;
+      const sidebarEl = document.querySelector('#view-area-map .sidebar');
+      const isOutsideStage = (e, rect) => (
+        e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom
+      );
+      const clearDragState = () => {
+        dragging = false;
+        pin.style.cursor = 'grab';
+        pin.classList.remove('dragging-out');
+        if (sidebarEl) sidebarEl.classList.remove('drop-remove');
+      };
+      pin.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        dragging = true; moved = false;
+        startX = e.clientX; startY = e.clientY;
+        pin.setPointerCapture(e.pointerId);
+        pin.style.cursor = 'grabbing';
+      });
+      pin.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) moved = true;
+        if (!moved) return;
+        const rect = stage.getBoundingClientRect();
+        const outside = isOutsideStage(e, rect);
+        pin.classList.toggle('dragging-out', outside);
+        if (sidebarEl) sidebarEl.classList.toggle('drop-remove', outside);
+        const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
+        const y = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
+        pin.style.left = `${x.toFixed(2)}%`;
+        pin.style.top = `${y.toFixed(2)}%`;
+      });
+      pin.addEventListener('pointercancel', clearDragState);
+      pin.addEventListener('pointerup', async (e) => {
+        if (!dragging) return;
+        const rect = stage.getBoundingClientRect();
+        const outside = moved && isOutsideStage(e, rect);
+        clearDragState();
+        if (outside) {
+          state.devices[d.address].areaId = null;
+          state.devices[d.address].x = null;
+          state.devices[d.address].y = null;
+          await apiFetch(`${API}/devices/${encodeURIComponent(d.address)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ areaId: null, x: null, y: null })
+          });
+          toast(`Removed ${d.name || d.address} from area map`);
+          renderAreaMap();
+        } else if (moved) {
+          const x = Number(Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2));
+          const y = Number(Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2));
+          state.devices[d.address].x = x;
+          state.devices[d.address].y = y;
+          await apiFetch(`${API}/devices/${encodeURIComponent(d.address)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ areaId: area.id, x, y })
+          });
+          toast(`Saved position for ${d.name || d.address}`);
+        } else {
+          syncUrl({ device: d.address });
+        }
+      });
+
+      stage.appendChild(pin);
+    });
+  }
+
+  function renderDevicesTable() {
+    const searchEl = document.getElementById('dev-search');
+    const filterEl = document.getElementById('dev-status-filter');
+    const areaFilterEl = document.getElementById('dev-area-filter');
+    const roomFilterEl = document.getElementById('dev-room-filter');
+    const roleFilterEl = document.getElementById('dev-role-filter');
+    if (searchEl.value !== route.search) searchEl.value = route.search;
+    if (filterEl.value !== route.status) filterEl.value = route.status;
+    if (roleFilterEl.value !== route.roleFilter) roleFilterEl.value = route.roleFilter;
+
+    // Populate area filter options only when changed (avoids closing open dropdowns on SSE updates)
+    const assignedAreas = getAssignedDeviceAreas();
+    if (route.areaFilter !== 'all' && Object.keys(state.devices || {}).length > 0 && !assignedAreas.includes(route.areaFilter)) {
+      syncUrl({ areaFilter: 'all' }, true);
+      return;
+    }
+    const areaOptKey = assignedAreas.join('|');
+    if (areaFilterEl.dataset.optKey !== areaOptKey) {
+      areaFilterEl.dataset.optKey = areaOptKey;
+      areaFilterEl.innerHTML = `<option value="all">All Areas</option>` +
+        assignedAreas.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+    }
+    if (areaFilterEl.value !== route.areaFilter) areaFilterEl.value = route.areaFilter;
+
+    // Populate room filter options only when changed
+    const assignedRooms = getAssignedDeviceRooms(route.areaFilter);
+    if (route.roomFilter !== 'all' && Object.keys(state.devices || {}).length > 0 && !assignedRooms.includes(route.roomFilter)) {
+      syncUrl({ roomFilter: 'all' }, true);
+      return;
+    }
+    const roomOptKey = assignedRooms.join('|');
+    if (roomFilterEl.dataset.optKey !== roomOptKey) {
+      roomFilterEl.dataset.optKey = roomOptKey;
+      roomFilterEl.innerHTML = `<option value="all">All Rooms</option>` +
+        assignedRooms.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    }
+    if (roomFilterEl.value !== route.roomFilter) roomFilterEl.value = route.roomFilter;
+
+    const q = route.search.toLowerCase();
+    const allDevs = Object.values(state.devices);
+    const list = allDevs
+      .filter(d => {
+        if (route.status === 'online' && d.online !== true) return false;
+        if (route.status === 'offline' && d.online !== false) return false;
+        if (route.status === 'unknown' && d.online !== null && d.online !== undefined) return false;
+        if (route.areaFilter !== 'all' && getDeviceAreaLabel(d) !== route.areaFilter) return false;
+        if (route.roomFilter !== 'all' && (d.room || '').trim() !== route.roomFilter) return false;
+        if (route.roleFilter === 'remote' && d.role !== 'remote') return false;
+        if (route.roleFilter === 'load' && d.role === 'remote') return false;
+        if (!q) return true;
+        return [d.name, d.address, d.model, d.description, d.room, getDeviceAreaLabel(d), d.role].some(v => (v || '').toLowerCase().includes(q));
+      })
+      .sort((a, b) => formatFullDeviceName(a).localeCompare(formatFullDeviceName(b)));
+
+    const isFiltered = !!(q || route.status !== 'all' || route.areaFilter !== 'all' || route.roomFilter !== 'all' || route.roleFilter !== 'all');
+    const summaryEl = document.getElementById('dev-filter-summary');
+    if (summaryEl) {
+      if (isFiltered) {
+        summaryEl.style.display = 'inline-flex';
+        summaryEl.innerHTML = `Showing ${list.length} of ${allDevs.length} <a href="#" id="btn-reset-dev-filters">Reset filters</a>`;
+        const resetLink = document.getElementById('btn-reset-dev-filters');
+        if (resetLink) resetLink.onclick = (e) => {
+          e.preventDefault();
+          syncUrl({ search: '', status: 'all', areaFilter: 'all', roomFilter: 'all', roleFilter: 'all' }, true);
+        };
+      } else {
+        summaryEl.style.display = 'none';
+      }
+    }
+
+    const tbody = document.getElementById('devices-tbody');
+    tbody.innerHTML = list.map(d => {
+      const statusBadge = d.unlinked
+        ? '<span class="badge badge-yellow" title="Device responded with i2cs NAK 0xFF (not linked to this PLM) — link via Set button">Not Linked</span>'
+        : d.online === true
+          ? '<span class="badge badge-green">Online</span>'
+          : d.online === false
+            ? '<span class="badge badge-red">No Response</span>'
+            : '<span class="badge badge-gray">Cached</span>';
+      return `
+        <tr>
+          <td>${statusBadge}</td>
+          <td><a href="#" data-open-dev="${esc(d.address)}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">${esc(formatFullDeviceName(d))}</a>${roleBadgeHtml(d)}</td>
+          <td><code>${esc(d.address)}</code></td>
+          <td>${esc(d.description || d.model || '—')}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm" data-cmd="on" data-addr="${esc(d.address)}">On</button>
+            <button class="btn btn-sm" data-cmd="off" data-addr="${esc(d.address)}">Off</button>
+          </td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm" data-sync="${esc(d.address)}">Sync</button>
+          </td>
+        </tr>
+      `;
+    }).join('') || `<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:24px;">No devices match your filter.</td></tr>`;
+
+    tbody.querySelectorAll('[data-open-dev]').forEach(a => a.onclick = (e) => { e.preventDefault(); syncUrl({ device: a.dataset.openDev }); });
+    tbody.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => sendDeviceCommand(b.dataset.addr, b.dataset.cmd, undefined, b));
+    tbody.querySelectorAll('[data-sync]').forEach(b => b.onclick = () => syncDevice(b.dataset.sync, b));
+  }
+
+  function renderPlmTable() {
+    const links = state.plm?.links || [];
+    const seen = new Set();
+    let dupCount = 0;
+    const rows = links.map(l => {
+      const key = `${l.device}:${l.group}:${l.type}`;
+      const isDup = seen.has(key);
+      if (isDup) dupCount++; else seen.add(key);
+      const isCtrl = l.type === 1;
+      const roleBadge = isCtrl
+        ? '<span class="badge badge-blue" title="Controller: PLM sends commands to this device">PLM → Device</span>'
+        : '<span class="badge badge-green" title="Responder: PLM listens for events from this device">Device → PLM</span>';
+      const dev = state.devices[l.device];
+      const statusBadge = isDup
+        ? '<span class="badge badge-yellow">Duplicate</span>'
+        : dev?.unlinked ? '<span class="badge badge-yellow" title="One-way link — device rejected this PLM (link via Set button)">Not Linked</span>'
+        : dev?.online === true ? '<span class="badge badge-green">Online</span>'
+        : dev?.online === false ? '<span class="badge badge-red">No Response</span>'
+        : '<span class="badge badge-gray">Cached</span>';
+      const sceneMeta = l.group > 1 ? state.scenes[String(l.group)] : null;
+      const sceneLabel = l.group === 1
+        ? 'Group 1 (Default)'
+        : (sceneMeta ? `Scene ${l.group} — ${formatFullSceneName(sceneMeta)}` : `Scene ${l.group}`);
+      return `
+        <tr>
+          <td>${roleBadge}</td>
+          <td><a href="#" data-open-dev="${esc(l.device)}" style="color:var(--nr-blue); text-decoration:none;">${esc(formatDeviceRef(l.device))}</a></td>
+          <td>${esc(sceneLabel)}</td>
+          <td>${statusBadge}</td>
+        </tr>
+      `;
+    });
+
+    document.getElementById('plm-links-tbody').innerHTML = rows.join('') || `<tr><td colspan="4" style="text-align:center; color:var(--muted); padding:24px;">No links in PLM database.</td></tr>`;
+    document.getElementById('plm-last-sync').textContent = `Last PLM sync: ${fmtTime(state.plm?.lastSynced)}`;
+    const dedupeBtn = document.getElementById('btn-plm-dedupe');
+    const dupNote = document.getElementById('plm-dup-note');
+    dedupeBtn.style.display = dupCount > 0 ? 'inline-flex' : 'none';
+    dupNote.textContent = dupCount > 0 ? `${dupCount} duplicate link record${dupCount === 1 ? '' : 's'} detected in PLM EEPROM` : '';
+
+    document.querySelectorAll('#plm-links-tbody [data-open-dev]').forEach(a => {
+      a.onclick = (e) => { e.preventDefault(); syncUrl({ device: a.dataset.openDev }); };
+    });
+  }
+
+  let discoveredScenes = [];
+  let nextSceneGroup = 2;
+  const sceneDrafts = new Map();
+
+  function buildSceneDraft(opts) {
+    const normalizedMembers = (opts.members || []).map(m => ({
+      address: String(m.address || '').toUpperCase(),
+      role: m.role || 'responder',
+      onLevel: m.onLevel !== undefined ? m.onLevel : 100,
+      rampRate: m.rampRate !== undefined ? m.rampRate : 31,
+      ...(m.button && m.button > 1 ? { button: Number(m.button) } : {})
+    }));
+    return {
+      isNew: !!opts.isNew,
+      group: opts.group || nextSceneGroup || 2,
+      name: opts.name || '',
+      areaName: opts.areaName || '',
+      room: opts.room || '',
+      notes: opts.notes || '',
+      allowDiscreteBrightness: opts.allowDiscreteBrightness !== false,
+      hidden: !!opts.hidden,
+      kind: opts.kind || 'scene',
+      members: normalizedMembers,
+      originalMembersJson: JSON.stringify(normalizedMembers)
+    };
+  }
+
+  function getOrCreateSceneDraft(sceneKey) {
+    if (sceneDrafts.has(sceneKey)) return sceneDrafts.get(sceneKey);
+    if (sceneKey === 'new') {
+      const d = buildSceneDraft({ isNew: true, group: nextSceneGroup || 2, name: '', members: [] });
+      sceneDrafts.set('new', d);
+      return d;
+    }
+    const g = Number(sceneKey);
+    const sc = state.scenes[String(g)] || { group: g, name: `Scene ${g}`, members: [] };
+    const plmLinks = (state.plm?.links || []).filter(l => l.group === g);
+    const members = (sc.members && sc.members.length > 0)
+      ? sc.members
+      : plmLinks.map(l => ({ address: l.device, role: l.type === 1 ? 'responder' : 'controller', onLevel: 100, rampRate: 31 }));
+    const d = buildSceneDraft({
+      isNew: false,
+      group: g,
+      name: sc.name,
+      areaName: sc.areaName || '',
+      room: sc.room || '',
+      notes: sc.notes || '',
+      allowDiscreteBrightness: sc.allowDiscreteBrightness !== false,
+      hidden: !!sc.hidden,
+      kind: sc.kind || 'scene',
+      members
+    });
+    sceneDrafts.set(sceneKey, d);
+    return d;
+  }
+
+  function openSceneTab(opts) {
+    const key = opts.isNew ? 'new' : String(opts.group);
+    if (opts.isNew) {
+      sceneDrafts.set('new', buildSceneDraft(opts));
+    } else if (!sceneDrafts.has(key)) {
+      sceneDrafts.set(key, buildSceneDraft(opts));
+    }
+    syncUrl({ scene: key });
+    renderDrawer(true);
+  }
+
+  function updateSceneSaveButtonLabel(draft) {
+    const btn = document.getElementById('btn-save-scene');
+    if (!btn || !draft) return;
+    const membersChanged = draft.isNew || JSON.stringify(draft.members) !== draft.originalMembersJson;
+    btn.textContent = membersChanged ? 'Save & Write Links' : 'Save';
+  }
+
+  async function fetchDiscoveredScenes() {
+    try {
+      const r = await apiFetch(`${API}/scenes/discover`);
+      discoveredScenes = r.discovered || [];
+      nextSceneGroup = r.nextGroup || 2;
+    } catch { discoveredScenes = []; }
+  }
+
+  function renderSceneMembersList(draft) {
+    const countEl = document.getElementById('sc-members-count');
+    if (countEl) countEl.textContent = String(draft.members.length);
+    const listEl = document.getElementById('sc-members-list');
+    if (!listEl) return;
+    if (draft.members.length === 0) {
+      listEl.innerHTML = `<div style="font-size:12px; color:var(--muted);">No devices added yet. Select a device above and click + Add.</div>`;
+      return;
+    }
+    listEl.innerHTML = draft.members.map((m, idx) => {
+      const dev = state.devices[m.address];
+      const isDim = dev?.capabilities?.controls?.dimmable;
+      const isKp = dev ? isKeypadDevice(dev) : false;
+      const kpButtons = isKp ? getKeypadSecondaryButtons(getKeypadMode(dev)) : [];
+      return `
+        <div style="background:var(--panel-2); border:1px solid var(--border-light); border-radius:4px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <a href="#" data-jump-dev="${esc(m.address)}" style="font-size:12.5px; font-weight:600; color:var(--nr-blue); text-decoration:none; min-width:0; overflow:hidden; text-overflow:ellipsis;">${esc(dev ? formatFullDeviceName(dev) : m.address)} <span style="color:var(--muted); font-weight:400;">(${esc(m.address)})</span></a>
+            <button class="btn btn-sm btn-danger" data-rm-member="${idx}" style="padding:1px 6px;">✕</button>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:12px;">
+            <select data-m-role="${idx}" style="padding:3px 6px; font-size:12px;">
+              <option value="responder" ${m.role === 'responder' ? 'selected' : ''}>Responder</option>
+              <option value="controller" ${m.role === 'controller' ? 'selected' : ''}>Controller</option>
+              <option value="both" ${m.role === 'both' ? 'selected' : ''}>Controller + Responder (3-Way)</option>
+            </select>
+            ${isKp ? `
+              <select data-m-btn="${idx}" style="padding:3px 6px; font-size:12px;">
+                <option value="0" ${!m.button || m.button <= 1 ? 'selected' : ''}>Main Load (Btn 1)</option>
+                ${kpButtons.map(b => `<option value="${b.num}" ${Number(m.button) === b.num ? 'selected' : ''}>${esc(b.label)} (Btn ${b.num})</option>`).join('')}
+              </select>
+            ` : ''}
+            ${isDim && (!m.button || m.button <= 1) ? `
+              <label style="display:inline-flex; align-items:center; gap:4px;">On %
+                <input type="number" min="0" max="100" value="${m.onLevel}" data-m-lvl="${idx}" style="width:58px; padding:3px 5px; font-size:12px; border:1px solid #ccc; border-radius:4px;">
+              </label>
+              <select data-m-ramp="${idx}" style="padding:3px 6px; font-size:12px;">
+                ${RAMP_RATES.map(([val, lbl]) => `<option value="${val}" ${Number(m.rampRate) === val ? 'selected' : ''}>Ramp: ${lbl}</option>`).join('')}
+              </select>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-jump-dev]').forEach(a => a.onclick = (e) => {
+      e.preventDefault();
+      syncUrl({ device: a.dataset.jumpDev });
+    });
+    listEl.querySelectorAll('[data-rm-member]').forEach(b => b.onclick = () => {
+      draft.members.splice(Number(b.dataset.rmMember), 1);
+      drawerDirty = true;
+      renderSceneMembersList(draft);
+      updateSceneSaveButtonLabel(draft);
+    });
+    listEl.querySelectorAll('[data-m-role]').forEach(s => s.onchange = () => {
+      draft.members[Number(s.dataset.mRole)].role = s.value;
+      drawerDirty = true;
+      updateSceneSaveButtonLabel(draft);
+    });
+    listEl.querySelectorAll('[data-m-btn]').forEach(s => s.onchange = () => {
+      const val = Number(s.value);
+      if (val > 1) draft.members[Number(s.dataset.mBtn)].button = val;
+      else delete draft.members[Number(s.dataset.mBtn)].button;
+      drawerDirty = true;
+      renderSceneMembersList(draft);
+      updateSceneSaveButtonLabel(draft);
+    });
+    listEl.querySelectorAll('[data-m-lvl]').forEach(i => i.onchange = () => {
+      draft.members[Number(i.dataset.mLvl)].onLevel = Math.max(0, Math.min(100, Number(i.value) || 0));
+      drawerDirty = true;
+      updateSceneSaveButtonLabel(draft);
+    });
+    listEl.querySelectorAll('[data-m-ramp]').forEach(s => s.onchange = () => {
+      draft.members[Number(s.dataset.mRamp)].rampRate = Number(s.value);
+      drawerDirty = true;
+      updateSceneSaveButtonLabel(draft);
+    });
+  }
+
+  function renderScenes() {
+    const searchEl = document.getElementById('scene-search');
+    const areaFilterEl = document.getElementById('scene-area-filter');
+    const roomFilterEl = document.getElementById('scene-room-filter');
+    if (searchEl && searchEl.value !== route.sceneSearch) searchEl.value = route.sceneSearch;
+
+    const assignedAreas = getAssignedSceneAreas();
+    if (route.sceneAreaFilter !== 'all' && Object.keys(state.scenes || {}).length > 0 && !assignedAreas.includes(route.sceneAreaFilter)) {
+      syncUrl({ sceneAreaFilter: 'all' }, true);
+      return;
+    }
+    const areaOptKey = assignedAreas.join('|');
+    if (areaFilterEl && areaFilterEl.dataset.optKey !== areaOptKey) {
+      areaFilterEl.dataset.optKey = areaOptKey;
+      areaFilterEl.innerHTML = `<option value="all">All Areas</option>` +
+        assignedAreas.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+    }
+    if (areaFilterEl && areaFilterEl.value !== route.sceneAreaFilter) areaFilterEl.value = route.sceneAreaFilter;
+
+    const assignedRooms = getAssignedSceneRooms(route.sceneAreaFilter);
+    if (route.sceneRoomFilter !== 'all' && Object.keys(state.scenes || {}).length > 0 && !assignedRooms.includes(route.sceneRoomFilter)) {
+      syncUrl({ sceneRoomFilter: 'all' }, true);
+      return;
+    }
+    const roomOptKey = assignedRooms.join('|');
+    if (roomFilterEl && roomFilterEl.dataset.optKey !== roomOptKey) {
+      roomFilterEl.dataset.optKey = roomOptKey;
+      roomFilterEl.innerHTML = `<option value="all">All Rooms</option>` +
+        assignedRooms.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    }
+    if (roomFilterEl && roomFilterEl.value !== route.sceneRoomFilter) roomFilterEl.value = route.sceneRoomFilter;
+
+    const groups = new Map();
+    for (const l of (state.plm?.links || [])) {
+      if (l.group <= 1) continue;
+      if (!groups.has(l.group)) groups.set(l.group, []);
+      groups.get(l.group).push(l);
+    }
+    for (const [k, sc] of Object.entries(state.scenes || {})) {
+      const g = Number(k);
+      if (g > 1 && !groups.has(g)) groups.set(g, []);
+    }
+
+    const q = (route.sceneSearch || '').toLowerCase();
+    const allEntries = [...groups.entries()].map(([group, plmMembers]) => {
+      const sc = state.scenes[String(group)] || { group, name: `Scene ${group}`, members: [] };
+      const displayMembers = (sc.members && sc.members.length > 0)
+        ? sc.members
+        : plmMembers.map(m => ({ address: m.device, role: m.type === 1 ? 'responder' : 'controller' }));
+      return { group, sc, displayMembers };
+    });
+
+    const hiddenCount = allEntries.filter(({ sc }) => isHiddenScene(sc)).length;
+    const showHiddenWrap = document.getElementById('scene-show-hidden-wrap');
+    const showHiddenCb = document.getElementById('scene-show-hidden');
+    const showHiddenLbl = document.getElementById('scene-show-hidden-label');
+    if (showHiddenWrap && showHiddenCb && showHiddenLbl) {
+      showHiddenWrap.style.display = (hiddenCount > 0 || route.showHiddenScenes) ? 'inline-flex' : 'none';
+      showHiddenCb.checked = !!route.showHiddenScenes;
+      showHiddenLbl.textContent = hiddenCount > 0 ? `Show backlight scenes (${hiddenCount})` : 'Show backlight scenes';
+    }
+
+    const visibleEntries = route.showHiddenScenes
+      ? allEntries
+      : allEntries.filter(({ sc }) => !isHiddenScene(sc));
+
+    const filteredEntries = visibleEntries
+      .filter(({ group, sc, displayMembers }) => {
+        if (route.sceneAreaFilter !== 'all' && (sc.areaName || '').trim() !== route.sceneAreaFilter) return false;
+        if (route.sceneRoomFilter !== 'all' && (sc.room || '').trim() !== route.sceneRoomFilter) return false;
+        if (!q) return true;
+        const memberText = displayMembers.map(m => `${m.address} ${formatDeviceRef(m.address)}`).join(' ');
+        return [sc.name, sc.areaName, sc.room, sc.notes, `scene ${group}`, String(group), memberText]
+          .some(v => (v || '').toLowerCase().includes(q));
+      })
+      .sort((a, b) => formatFullSceneName(a.sc).localeCompare(formatFullSceneName(b.sc)));
+
+    const isFiltered = !!(q || route.sceneAreaFilter !== 'all' || route.sceneRoomFilter !== 'all');
+    const summaryEl = document.getElementById('scene-filter-summary');
+    if (summaryEl) {
+      if (isFiltered) {
+        summaryEl.style.display = 'inline-flex';
+        summaryEl.innerHTML = `Showing ${filteredEntries.length} of ${visibleEntries.length} <a href="#" id="btn-reset-scene-filters">Reset filters</a>`;
+        const resetLink = document.getElementById('btn-reset-scene-filters');
+        if (resetLink) resetLink.onclick = (e) => {
+          e.preventDefault();
+          syncUrl({ sceneSearch: '', sceneAreaFilter: 'all', sceneRoomFilter: 'all' }, true);
+        };
+      } else {
+        summaryEl.style.display = 'none';
+      }
+    }
+
+    const tbody = document.getElementById('scenes-tbody');
+    if (visibleEntries.length === 0) {
+      const emptyMsg = hiddenCount > 0
+        ? `No standard scenes configured yet (${hiddenCount} hidden keypad backlight scene${hiddenCount === 1 ? '' : 's'}). Click <strong>+ Create Scene</strong> or enable <strong>Show backlight scenes</strong> above.`
+        : `No scenes configured on this PLM yet. Click <strong>+ Create Scene</strong> or <strong>↻ Discover</strong> above.`;
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">${emptyMsg}</td></tr>`;
+    } else if (filteredEntries.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">No scenes match your filter.</td></tr>`;
+    } else {
+      tbody.innerHTML = filteredEntries.map(({ group, sc, displayMembers }) => {
+        const isBacklight = isHiddenScene(sc);
+        const discreteEnabled = !isBacklight && sc.allowDiscreteBrightness !== false;
+        const memberSummary = displayMembers.map(m => {
+          const d = state.devices[String(m.address || '').toUpperCase()];
+          const label = d ? (d.name && d.name !== d.address ? d.name : d.address) : m.address;
+          const btnSuffix = m.button && m.button > 1 ? ` (Btn ${m.button})` : '';
+          return `<a href="#" data-open-dev="${esc(m.address)}" style="color:var(--nr-blue); text-decoration:none;">${esc(label)}${esc(btnSuffix)}</a>`;
+        }).join(', ');
+        return `
+          <tr>
+            <td>
+              <a href="#" data-open-scene="${group}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">${esc(formatFullSceneName(sc))}</a>
+              ${isBacklight ? ' <span class="badge badge-gray" style="margin-left:4px;">Backlight</span>' : (!discreteEnabled ? ' <span class="badge badge-gray" style="margin-left:4px;">No Discrete Dim</span>' : '')}
+            </td>
+            <td><code>Group ${group}</code></td>
+            <td style="font-size:12px;">
+              <span class="badge badge-gray" style="margin-right:6px;">${displayMembers.length}</span>${memberSummary || '<span style="color:var(--muted);">—</span>'}
+            </td>
+            <td style="white-space:nowrap;">
+              <button class="btn btn-sm" data-scene-cmd="on" data-group="${group}">On</button>
+              <button class="btn btn-sm" data-scene-cmd="off" data-group="${group}">Off</button>
+            </td>
+            <td style="white-space:nowrap;">
+              <button class="btn btn-sm" data-open-scene="${group}">Edit</button>
+              <button class="btn btn-sm btn-danger" data-scene-del="${group}" title="Delete scene & clear links">✕</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('[data-open-scene]').forEach(el => {
+        el.onclick = (e) => {
+          e.preventDefault();
+          const g = Number(el.dataset.openScene);
+          syncUrl({ scene: String(g) });
+        };
+      });
+
+      tbody.querySelectorAll('[data-open-dev]').forEach(el => {
+        el.onclick = (e) => {
+          e.preventDefault();
+          syncUrl({ device: el.dataset.openDev });
+        };
+      });
+
+      tbody.querySelectorAll('[data-scene-cmd]').forEach(btn => {
+        btn.onclick = async (e) => {
+          try {
+            await withBusy(e.currentTarget, 'Sending...', `Sending Scene ${btn.dataset.group} ${btn.dataset.sceneCmd.toUpperCase()}...`, async () => {
+              await apiFetch(`${API}/scenes/${btn.dataset.group}/command`, {
+                method: 'POST',
+                body: JSON.stringify({ status: btn.dataset.sceneCmd })
+              });
+              toast(`Scene ${btn.dataset.group} ${btn.dataset.sceneCmd.toUpperCase()} sent`);
+            });
+          } catch (err) { toast(`Scene error: ${err.message}`); }
+        };
+      });
+
+      tbody.querySelectorAll('[data-scene-del]').forEach(btn => {
+        btn.onclick = async (e) => {
+          const g = Number(btn.dataset.sceneDel);
+          const sc = state.scenes[String(g)] || { name: `Scene ${g}` };
+          if (!confirm(`Delete "${sc.name}" (Group ${g}) and remove its links from the PLM and member devices?`)) return;
+          try {
+            await withBusy(e.currentTarget, 'Deleting...', `Deleting Scene ${g} links from PLM & devices...`, async () => {
+              await apiFetch(`${API}/scenes/${g}`, { method: 'DELETE' });
+              sceneDrafts.delete(String(g));
+              if (route.open.includes(`scene:${g}`)) closeDrawerTab(`scene:${g}`);
+              toast(`Deleted ${sc.name}`);
+              await loadState();
+            });
+          } catch (err) { toast(`Delete failed: ${err.message}`); }
+        };
+      });
+    }
+
+    // Render Adoptable Scenes discovered from cached device EEPROM links
+    const adoptWrap = document.getElementById('adoptable-scenes-wrap');
+    const adoptTbody = document.getElementById('adoptable-scenes-tbody');
+    if (discoveredScenes.length === 0) {
+      adoptWrap.style.display = 'none';
+    } else {
+      adoptWrap.style.display = 'block';
+      adoptTbody.innerHTML = discoveredScenes.map((d, idx) => `
+        <tr>
+          <td style="font-weight:500;">${esc(d.suggestedName)}</td>
+          <td style="font-size:12px; color:var(--muted);">${esc(d.sourceLabel)}</td>
+          <td style="font-size:12px;">${d.members.map(m => `${esc(formatDeviceRef(m.address))} <span class="badge ${m.role === 'both' ? 'badge-purple' : 'badge-blue'}">${m.role === 'both' ? '3-Way' : m.role}</span>`).join(', ')}</td>
+          <td style="white-space:nowrap;"><button class="btn btn-sm btn-primary" data-adopt-scene="${idx}">Adopt</button></td>
+        </tr>
+      `).join('');
+
+      adoptTbody.querySelectorAll('[data-adopt-scene]').forEach(btn => {
+        btn.onclick = () => {
+          const d = discoveredScenes[Number(btn.dataset.adoptScene)];
+          openSceneTab({
+            isNew: true,
+            group: d.suggestedGroup || nextSceneGroup,
+            name: d.suggestedName,
+            areaName: d.suggestedAreaName || '',
+            room: d.suggestedRoom || '',
+            notes: '',
+            members: d.members
+          });
+        };
+      });
+    }
+  }
+
+  const RAMP_RATES = [
+    [31, '0.1 sec'], [30, '0.2 sec'], [29, '0.3 sec'], [28, '0.5 sec'],
+    [27, '2.0 sec'], [26, '4.5 sec'], [25, '6.5 sec'], [24, '8.5 sec'],
+    [23, '19 sec'], [22, '21.5 sec'], [21, '23.5 sec'], [20, '26 sec'],
+    [19, '28 sec'], [18, '30 sec'], [17, '32 sec'], [16, '34 sec'],
+    [15, '38.5 sec'], [14, '43 sec'], [13, '47 sec'], [12, '1 min'],
+    [11, '1.5 min'], [10, '2 min'], [9, '2.5 min'], [8, '3 min'],
+    [7, '3.5 min'], [6, '4 min'], [5, '4.5 min'], [4, '5 min'],
+    [3, '6 min'], [2, '7 min'], [1, '8 min'], [0, '9 min']
+  ];
+
+  function isKeypadDevice(dev) {
+    const caps = dev?.capabilities;
+    return !!(caps?.controls?.keypad || caps?.profile === 'keypad-dimmer' || caps?.profile === 'keypad-switch');
+  }
+
+  function getKeypadMode(dev) {
+    if (dev?.keypadMode === 6 || dev?.keypadMode === 8) return dev.keypadMode;
+    if (Array.isArray(dev?.config?.bits) && dev.config.bits.length > 3) {
+      return dev.config.bits[3] ? 8 : 6;
+    }
+    return dev?.capabilities?.controls?.defaultKeypadButtons === 8 ? 8 : 6;
+  }
+
+  function getKeypadSecondaryButtons(mode) {
+    if (mode === 8) {
+      return [
+        { num: 2, label: 'Button B' },
+        { num: 3, label: 'Button C' },
+        { num: 4, label: 'Button D' },
+        { num: 5, label: 'Button E' },
+        { num: 6, label: 'Button F' },
+        { num: 7, label: 'Button G' },
+        { num: 8, label: 'Button H' }
+      ];
+    }
+    return [
+      { num: 3, label: 'Button A' },
+      { num: 4, label: 'Button B' },
+      { num: 5, label: 'Button C' },
+      { num: 6, label: 'Button D' }
+    ];
+  }
+
+  function findKeypadBacklightScene(addr, buttonNum) {
+    const upper = String(addr || '').toUpperCase();
+    return Object.values(state.scenes || {}).find(sc => {
+      if (sc.kind === 'keypad-backlight' && (sc.keypadAddress || '').toUpperCase() === upper && Number(sc.keypadButton) === buttonNum) {
+        return true;
+      }
+      if (sc.hidden && Array.isArray(sc.members) && sc.members.length === 1) {
+        const m = sc.members[0];
+        return (m.address || '').toUpperCase() === upper && Number(m.button) === buttonNum;
+      }
+      return false;
+    }) || null;
+  }
+
+  function renderKeypadBacklightsSection(dev) {
+    if (!isKeypadDevice(dev)) return '';
+    const mode = getKeypadMode(dev);
+    const buttons = getKeypadSecondaryButtons(mode);
+    const rows = buttons.map(btn => ({ btn, scene: findKeypadBacklightScene(dev.address, btn.num) }));
+    const missingCount = rows.filter(r => !r.scene).length;
+
+    return `
+      <div>
+        <div class="section-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span>Keypad Backlights</span>
+          <select id="d-keypad-mode" style="font-size:11px; padding:2px 6px; text-transform:none; letter-spacing:0; font-weight:500;">
+            <option value="6" ${mode === 6 ? 'selected' : ''}>6-Button (A–D)</option>
+            <option value="8" ${mode === 8 ? 'selected' : ''}>8-Button (B–H)</option>
+          </select>
+        </div>
+        <div style="font-size:11.5px; color:var(--muted); margin-bottom:8px;">
+          Secondary keypad button LEDs require a dedicated dummy scene each. These scenes are hidden from the Scenes view by default.
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          ${rows.map(({ btn, scene }) => `
+            <div style="background:var(--panel-2); border:1px solid var(--border-light); border-radius:4px; padding:6px 8px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div style="min-width:0;">
+                <div style="font-size:12.5px; font-weight:500;">${esc(btn.label)} <span style="font-size:11px; color:var(--muted); font-weight:400;">(Btn ${btn.num})</span></div>
+                <div style="font-size:11px; color:var(--muted);">
+                  ${scene ? `<a href="#" data-open-scene="${scene.group}" style="color:var(--nr-blue); text-decoration:none; font-weight:500;">Scene Group ${scene.group}</a>` : 'No backlight scene'}
+                </div>
+              </div>
+              <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
+                <select data-kp-toggle="${btn.num}" data-kp-label="${esc(btn.label)}" title="Button press toggle mode" style="font-size:11px; padding:2px 4px;">
+                  <option value="toggle" ${!((Number(dev.extendedConfig?.nonToggleMask ?? 0) >> (btn.num - 1)) & 1) ? 'selected' : ''}>Toggle</option>
+                  <option value="non-toggle-on" ${(((Number(dev.extendedConfig?.nonToggleMask ?? 0) >> (btn.num - 1)) & 1) && ((Number(dev.extendedConfig?.nonToggleOnOffMask ?? 0) >> (btn.num - 1)) & 1)) ? 'selected' : ''}>Non-Toggle On</option>
+                  <option value="non-toggle-off" ${(((Number(dev.extendedConfig?.nonToggleMask ?? 0) >> (btn.num - 1)) & 1) && !((Number(dev.extendedConfig?.nonToggleOnOffMask ?? 0) >> (btn.num - 1)) & 1)) ? 'selected' : ''}>Non-Toggle Off</option>
+                </select>
+                ${scene ? `
+                  <button class="btn btn-sm btn-primary" data-kp-cmd="on" data-kp-group="${scene.group}" data-kp-label="${esc(btn.label)}">On</button>
+                  <button class="btn btn-sm" data-kp-cmd="off" data-kp-group="${scene.group}" data-kp-label="${esc(btn.label)}">Off</button>
+                  <button class="btn btn-sm btn-danger" data-kp-del="${scene.group}" data-kp-label="${esc(btn.label)}" title="Delete dummy scene (Group ${scene.group})" style="padding:1px 6px;">✕</button>
+                ` : `
+                  <button class="btn btn-sm" data-kp-create="${btn.num}" data-kp-label="${esc(btn.label)}">Create Scene</button>
+                `}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        ${missingCount > 0 ? `
+          <button id="d-kp-create-all" class="btn btn-sm btn-primary" style="margin-top:8px;">Create All Missing (${missingCount})</button>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function renderLinkedFlowNodesSection(nodes, entityLabel) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    return `
+      <div>
+        <div class="section-title">Node-RED Flow Nodes (${list.length})</div>
+        ${list.length === 0
+          ? `<div style="font-size:12px; color:var(--muted);">No deployed Node-RED flow nodes reference this ${esc(entityLabel)}.</div>`
+          : `<div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">
+              ${list.map(n => {
+                const isIn = n.kind === 'Device In' || n.kind === 'Scene In';
+                const href = n.flowId
+                  ? `./?insteonNode=${encodeURIComponent(n.id)}#flow/${encodeURIComponent(n.flowId)}`
+                  : `./?insteonNode=${encodeURIComponent(n.id)}`;
+                return `
+                  <div style="background:var(--panel-2); padding:6px 8px; border-radius:4px; border:1px solid var(--border-light); display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div style="min-width:0; display:flex; flex-direction:column; gap:2px;">
+                      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span class="badge ${isIn ? 'badge-green' : 'badge-blue'}">${esc(n.kind)}</span>
+                        <a href="${href}" target="_blank" rel="noopener" style="font-weight:500; text-decoration:none; overflow:hidden; text-overflow:ellipsis;">${esc(n.name)}</a>
+                        ${n.disabled ? '<span class="badge badge-gray">Disabled</span>' : ''}
+                      </div>
+                      ${n.flowName ? `<span style="font-size:11px; color:var(--muted);">Flow: ${esc(n.flowName)}</span>` : ''}
+                    </div>
+                    <a href="${href}" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none; flex-shrink:0;" title="Jump to this node in the Node-RED editor">Open ↗</a>
+                  </div>
+                `;
+              }).join('')}
+            </div>`
+        }
+      </div>
+    `;
+  }
+
+  function renderHardwareSettingsSection(dev) {
+    const cfg = dev.config || {};
+    const ext = dev.extendedConfig || {};
+    const caps = dev.capabilities || { label: 'Device', operatingFlags: [], extendedProperties: [] };
+    const allowedFlags = new Set(caps.operatingFlags || []);
+    const allowedExt = new Set(caps.extendedProperties || []);
+    const hasCfg = dev.config && Object.keys(dev.config).length > 0;
+    const hasExt = dev.extendedConfig && Object.keys(dev.extendedConfig).length > 0;
+
+    if (allowedFlags.size === 0 && allowedExt.size === 0) {
+      return `
+        <div>
+          <div class="section-title">Device Settings</div>
+          <div style="font-size:12px; color:var(--muted);">
+            ${caps.notes ? esc(caps.notes) : 'No configurable EEPROM preferences for this device model.'}
+          </div>
+        </div>
+      `;
+    }
+
+    if (!hasCfg && !hasExt) {
+      return `
+        <div>
+          <div class="section-title">Device Settings</div>
+          <div style="font-size:12px; color:var(--muted);">
+            Not read yet. Click <strong>Sync</strong> above to load preferences for this ${esc(caps.label)}.
+            ${caps.notes ? `<div style="margin-top:4px; color:#b45309;">${esc(caps.notes)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    const boolSpecs = [
+      ['programLock', 'Program Lock (disable local Set button)'],
+      ['LEDonTX', 'Blink LED on Insteon Traffic'],
+      ['LEDDisabled', 'Disable Status LED'],
+      ['loadSense', 'Load Sense (auto-on when load switches)'],
+      ['resumeDim', 'Resume Previous Brightness'],
+      ['keyBeep', 'Key Beep on Button Press'],
+      ['keypad8Button', '8-Button Keypad Hardware Mode'],
+      ['triggerReversed', 'Reverse Sensor Trigger'],
+      ['x10OnOff', 'X10 On/Off Mode'],
+      ['relayFollowsSensor', 'Relay Follows Sensor']
+    ].filter(([key]) => allowedFlags.has(key) && (cfg[key] !== undefined || key === 'keyBeep' || key === 'keypad8Button'));
+
+    const boolHtml = boolSpecs.map(([key, label]) => `
+      <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+        <input type="checkbox" data-eeprom-bool="${key}" ${cfg[key] ? 'checked' : ''}>
+        <span>${label}</span>
+      </label>
+    `).join('');
+
+    let extHtml = '';
+    if (allowedFlags.has('relayMode')) {
+      const curMode = cfg.relayMode || 'latching';
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>Relay Mode</label>
+          <select id="e-relayMode">
+            <option value="latching" ${curMode === 'latching' ? 'selected' : ''}>Latching</option>
+            <option value="momentaryModeA" ${curMode === 'momentaryModeA' ? 'selected' : ''}>Momentary A (On or Off triggers)</option>
+            <option value="momentaryModeB" ${curMode === 'momentaryModeB' ? 'selected' : ''}>Momentary B (Both trigger)</option>
+            <option value="momentaryModeC" ${curMode === 'momentaryModeC' ? 'selected' : ''}>Momentary C (Sensor-gated)</option>
+          </select>
+        </div>
+      `;
+    }
+    if (allowedExt.has('momentaryDuration')) {
+      const dur = typeof cfg.momentaryDuration === 'number' ? cfg.momentaryDuration.toFixed(1) : '2.0';
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>Momentary Hold Duration (0.2–25.5 sec)</label>
+          <input id="e-momentaryDuration" type="number" min="0.2" max="25.5" step="0.1" value="${dur}">
+        </div>
+      `;
+    }
+    if (allowedExt.has('rampRate') && ext.rampRate !== undefined) {
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>Local Ramp Rate</label>
+          <select id="e-rampRate">
+            ${RAMP_RATES.map(([val, lbl]) => `<option value="${val}" ${Number(ext.rampRate) === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+          </select>
+        </div>
+      `;
+    }
+    if (allowedExt.has('onLevel') && ext.onLevel !== undefined) {
+      const pct = Math.max(1, Math.round((Number(ext.onLevel) / 255) * 100));
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>Local On-Level (<span id="e-onLevel-pct">${pct}%</span>)</label>
+          <input id="e-onLevel" type="range" min="1" max="100" value="${pct}">
+        </div>
+      `;
+    }
+    if (allowedExt.has('ledBrightness')) {
+      const ledVal = typeof ext.ledBrightness === 'number' ? Math.max(0, Math.min(127, ext.ledBrightness)) : 64;
+      const ledPct = Math.round((ledVal / 127) * 100);
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>LED Backlight Brightness (<span id="e-ledBrightness-pct">${ledPct}%</span>)</label>
+          <input id="e-ledBrightness" type="range" min="0" max="127" value="${ledVal}">
+        </div>
+      `;
+    }
+    if (allowedExt.has('motionCountdown')) {
+      const cdVal = typeof ext.motionCountdown === 'number' ? ext.motionCountdown : 2;
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>Motion Timeout (<span id="e-motionCountdown-val">${((cdVal + 1) * 0.5).toFixed(1)} min</span>)</label>
+          <input id="e-motionCountdown" type="range" min="0" max="255" value="${cdVal}">
+        </div>
+      `;
+    }
+    if (allowedExt.has('lightSensitivity')) {
+      const lsVal = typeof ext.lightSensitivity === 'number' ? ext.lightSensitivity : 64;
+      extHtml += `
+        <div class="field" style="margin-top:8px;">
+          <label>Dusk/Dawn Light Sensitivity (<span id="e-lightSensitivity-val">${lsVal}</span>)</label>
+          <input id="e-lightSensitivity" type="range" min="0" max="255" value="${lsVal}">
+        </div>
+      `;
+    }
+
+    const pendingCount = Array.isArray(dev.pendingWrites) ? dev.pendingWrites.length : 0;
+    const isBattery = !!(caps.controls && caps.controls.batteryPowered);
+
+    return `
+      <div>
+        <div class="section-title">Device Settings</div>
+        ${caps.notes ? `<div style="font-size:11.5px; color:#666; margin-bottom:6px;">${esc(caps.notes)}</div>` : ''}
+        ${pendingCount > 0 ? `
+          <div style="background:#fffbeb; border:1px solid #f3dfa2; border-radius:4px; padding:6px 8px; margin-bottom:8px; font-size:11.5px; display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <span><strong>${pendingCount} queued write${pendingCount === 1 ? '' : 's'}</strong> — will apply on next wake/heartbeat.</span>
+            <button id="d-clear-pending" class="btn btn-sm" style="padding:1px 6px; font-size:11px;">Clear</button>
+          </div>
+        ` : ''}
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          ${boolHtml}
+          ${extHtml}
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+            <button id="d-save-eeprom" class="btn btn-primary btn-sm">Write to Device</button>
+            ${isBattery ? '<button id="d-queue-eeprom" class="btn btn-sm" title="Queue settings and apply automatically when this battery sensor wakes up">Queue for Next Wake</button>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function closeDrawerTab(token) {
+    if (isSceneTabToken(token)) {
+      sceneDrafts.delete(token.slice(6));
+    }
+    const remaining = (route.open || []).filter(t => t !== token);
+    const activeToken = route.scene ? `scene:${route.scene}` : route.device;
+    if (activeToken !== token) {
+      syncUrl({ open: remaining });
+      return;
+    }
+    const nextTok = remaining[remaining.length - 1] || null;
+    if (!nextTok) {
+      syncUrl({ device: null, scene: null, open: [] });
+    } else if (isSceneTabToken(nextTok)) {
+      syncUrl({ scene: nextTok.slice(6), open: remaining });
+    } else {
+      syncUrl({ device: nextTok, open: remaining });
+    }
+  }
+
+  let drawerRenderedKey = null;
+  let drawerDirty = false;
+
+  function renderSceneDrawer(sceneKey, force = false) {
+    const sc = sceneKey === 'new' ? null : state.scenes[String(sceneKey)];
+    const draft = getOrCreateSceneDraft(sceneKey);
+    const key = `scene:${sceneKey}`;
+
+    document.getElementById('drawer-title').textContent = draft.isNew
+      ? (draft.name || 'New Scene')
+      : (sc?.name || `Scene ${draft.group}`);
+    document.getElementById('drawer-addr').textContent = draft.isNew
+      ? `New Scene · Next available Group ${draft.group}`
+      : `Group ${draft.group} · ${draft.members.length} device${draft.members.length === 1 ? '' : 's'}${isHiddenScene(sc || draft) ? ' · Keypad Backlight' : ''}`;
+
+    const drawerBodyEl = document.getElementById('drawer-body');
+    const activeEl = document.activeElement;
+    const isEditingInsideDrawer = !!(activeEl && drawerBodyEl.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName));
+    if (!force && drawerRenderedKey === key && (isEditingInsideDrawer || drawerDirty)) {
+      return;
+    }
+    if (drawerRenderedKey !== key) {
+      drawerDirty = false;
+    }
+    drawerRenderedKey = key;
+
+    const isBacklight = isHiddenScene(sc || draft);
+    const dimmableCount = draft.members.filter(m => {
+      const d = state.devices[String(m.address || '').toUpperCase()];
+      return !!(d?.capabilities?.controls?.dimmable) && (!m.button || m.button <= 1);
+    }).length;
+    const discreteEnabled = !isBacklight && draft.allowDiscreteBrightness !== false;
+    const hasLevel = sc && typeof sc.level === 'number';
+    const isOn = hasLevel && sc.level > 0;
+    const sliderVal = hasLevel ? sc.level : 100;
+    const stateBadge = !hasLevel
+      ? '<span class="badge badge-gray">Unknown</span>'
+      : isOn
+        ? `<span class="badge badge-yellow">${dimmableCount > 0 ? `ON · ${sc.level}%` : 'ON'}</span>`
+        : '<span class="badge badge-gray">OFF</span>';
+
+    const deviceOptions = Object.values(state.devices)
+      .sort((a, b) => formatFullDeviceName(a).localeCompare(formatFullDeviceName(b)))
+      .map(d => `<option value="${esc(d.address)}">${esc(formatFullDeviceName(d))} [${esc(d.address)}]</option>`)
+      .join('');
+
+    drawerBodyEl.innerHTML = `
+      ${!draft.isNew ? `
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="sc-delete" class="btn btn-sm btn-danger">Delete Scene</button>
+        </div>
+        <div>
+          <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
+            <span>Control &nbsp;${stateBadge}</span>
+          </div>
+          <div class="control-row">
+            <button id="sc-on" class="btn ${isOn ? 'btn-primary' : ''} btn-sm">On</button>
+            <button id="sc-off" class="btn ${hasLevel && !isOn ? 'btn-primary' : ''} btn-sm">Off</button>
+          </div>
+          ${(discreteEnabled && dimmableCount > 0) ? `
+            <div style="display:flex; align-items:center; gap:10px; margin-top:10px;">
+              <input id="sc-dim" type="range" min="0" max="100" value="${sliderVal}" style="flex:1;">
+              <span id="sc-dim-val" style="width:36px; text-align:right;">${sliderVal}%</span>
+              <button id="sc-dim-go" class="btn btn-sm">Set</button>
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      <div>
+        <div class="section-title">Organization</div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="field"><label>Name</label><input id="sc-name" type="text" value="${esc(draft.name)}" placeholder="e.g. Garage Recessed 3-Way"></div>
+          <div style="display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:8px;">
+            <div class="field">
+              <label>Area</label>
+              <input id="sc-area" type="text" list="insteon-areas-datalist" value="${esc(draft.areaName)}" placeholder="e.g. Upstairs">
+            </div>
+            <div class="field">
+              <label>Room</label>
+              <input id="sc-room" type="text" list="insteon-rooms-datalist" value="${esc(draft.room)}" placeholder="e.g. Garage">
+            </div>
+          </div>
+          <div class="field"><label>Notes</label><textarea id="sc-notes" rows="2" placeholder="Optional notes...">${esc(draft.notes)}</textarea></div>
+          ${!isBacklight ? `
+            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+              <input id="sc-allow-discrete" type="checkbox" ${draft.allowDiscreteBrightness !== false ? 'checked' : ''}>
+              <span>Allow discrete brightness levels</span>
+            </label>
+          ` : ''}
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+            <input id="sc-hidden" type="checkbox" ${draft.hidden ? 'checked' : ''}>
+            <span>Hide from Scenes list by default</span>
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Scene Members (<span id="sc-members-count">${draft.members.length}</span>)</div>
+        <div style="display:flex; gap:6px; margin-bottom:10px;">
+          <select id="sc-add-dev" style="flex:1;">${deviceOptions}</select>
+          <button id="btn-sc-add-member" class="btn btn-sm">+ Add</button>
+        </div>
+        <div id="sc-members-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+      </div>
+
+      <div id="sc-error" style="color:#c62828; font-size:12px; display:none;"></div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button id="btn-save-scene" class="btn btn-primary btn-sm">Save &amp; Write Links</button>
+        ${!draft.isNew ? '<button id="btn-rewrite-scene" class="btn btn-sm" title="Force re-write all PLM and peer-to-peer 3-way links to member EEPROMs">Re-Write Links</button>' : ''}
+        ${draft.isNew ? '<button id="btn-cancel-scene" class="btn btn-sm">Cancel</button>' : ''}
+      </div>
+
+      ${!draft.isNew ? renderLinkedFlowNodesSection(flowNodes.scenes?.[String(draft.group)], 'scene') : ''}
+    `;
+
+    refreshOrgDatalists();
+    renderSceneMembersList(draft);
+    updateSceneSaveButtonLabel(draft);
+
+    // Sync inputs back to draft so switching tabs preserves unsaved edits
+    const nameEl = document.getElementById('sc-name');
+    const areaEl = document.getElementById('sc-area');
+    const roomEl = document.getElementById('sc-room');
+    const notesEl = document.getElementById('sc-notes');
+    const discreteEl = document.getElementById('sc-allow-discrete');
+    const hiddenEl = document.getElementById('sc-hidden');
+    if (nameEl) nameEl.oninput = () => { draft.name = nameEl.value; drawerDirty = true; };
+    if (areaEl) areaEl.oninput = () => { draft.areaName = areaEl.value; drawerDirty = true; };
+    if (roomEl) roomEl.oninput = () => { draft.room = roomEl.value; drawerDirty = true; };
+    if (notesEl) notesEl.oninput = () => { draft.notes = notesEl.value; drawerDirty = true; };
+    if (discreteEl) discreteEl.onchange = () => { draft.allowDiscreteBrightness = discreteEl.checked; drawerDirty = true; };
+    if (hiddenEl) hiddenEl.onchange = () => { draft.hidden = hiddenEl.checked; drawerDirty = true; };
+
+    if (!draft.isNew) {
+      document.getElementById('sc-on').onclick = async (e) => {
+        try {
+          await withBusy(e.currentTarget, 'Sending...', `Sending Scene ${draft.group} ON...`, async () => {
+            await apiFetch(`${API}/scenes/${draft.group}/command`, { method: 'POST', body: JSON.stringify({ status: 'on' }) });
+            toast(`Scene ${draft.group} ON sent`);
+            await loadState();
+          });
+        } catch (err) { toast(`Scene error: ${err.message}`); }
+      };
+      document.getElementById('sc-off').onclick = async (e) => {
+        try {
+          await withBusy(e.currentTarget, 'Sending...', `Sending Scene ${draft.group} OFF...`, async () => {
+            await apiFetch(`${API}/scenes/${draft.group}/command`, { method: 'POST', body: JSON.stringify({ status: 'off' }) });
+            toast(`Scene ${draft.group} OFF sent`);
+            await loadState();
+          });
+        } catch (err) { toast(`Scene error: ${err.message}`); }
+      };
+      const dimSlider = document.getElementById('sc-dim');
+      const dimGo = document.getElementById('sc-dim-go');
+      if (dimSlider && dimGo) {
+        dimSlider.oninput = () => document.getElementById('sc-dim-val').textContent = `${dimSlider.value}%`;
+        dimGo.onclick = async (e) => {
+          const level = Number(dimSlider.value);
+          try {
+            await withBusy(e.currentTarget, 'Setting...', `Setting Scene ${draft.group} brightness to ${level}%...`, async () => {
+              const r = await apiFetch(`${API}/scenes/${draft.group}/command`, {
+                method: 'POST',
+                body: JSON.stringify({ level })
+              });
+              if (r.mode === 'discrete') {
+                const count = r.dimmed?.length || 0;
+                const failNote = r.failed?.length ? ` (${r.failed.length} failed)` : '';
+                toast(`Scene ${draft.group} set to ${level}% (${count} dimmer${count === 1 ? '' : 's'} updated${failNote})`);
+              } else {
+                toast(`Scene ${draft.group} ${r.status.toUpperCase()} sent`);
+              }
+              await loadState();
+            });
+          } catch (err) { toast(`Scene dim error: ${err.message}`); }
+        };
+      }
+      document.getElementById('sc-delete').onclick = async (e) => {
+        const label = sc?.name || `Scene ${draft.group}`;
+        if (!confirm(`Delete "${label}" (Group ${draft.group}) and remove its links from the PLM and member devices?`)) return;
+        try {
+          await withBusy(e.currentTarget, 'Deleting...', `Deleting Scene ${draft.group} links from PLM & devices...`, async () => {
+            await apiFetch(`${API}/scenes/${draft.group}`, { method: 'DELETE' });
+            toast(`Deleted ${label}`);
+            closeDrawerTab(`scene:${draft.group}`);
+            await loadState();
+          });
+        } catch (err) { toast(`Delete failed: ${err.message}`); }
+      };
+    }
+
+    document.getElementById('btn-sc-add-member').onclick = () => {
+      const addr = document.getElementById('sc-add-dev').value;
+      if (!addr || draft.members.some(m => m.address === addr)) return;
+      draft.members.push({ address: addr, role: 'responder', onLevel: 100, rampRate: 31 });
+      drawerDirty = true;
+      renderSceneMembersList(draft);
+      updateSceneSaveButtonLabel(draft);
+    };
+
+    const cancelBtn = document.getElementById('btn-cancel-scene');
+    if (cancelBtn) {
+      cancelBtn.onclick = () => closeDrawerTab('scene:new');
+    }
+
+    async function submitSceneSave(btnEl, forceWriteLinks) {
+      const errEl = document.getElementById('sc-error');
+      errEl.style.display = 'none';
+      const name = (nameEl?.value || '').trim();
+      const areaName = (areaEl?.value || '').trim();
+      const room = (roomEl?.value || '').trim();
+      const notes = notesEl?.value || '';
+      const allowDiscreteBrightness = discreteEl ? discreteEl.checked : false;
+      const hidden = hiddenEl ? hiddenEl.checked : false;
+      if (!name) { errEl.textContent = 'Please enter a scene name.'; errEl.style.display = 'block'; return; }
+      if (draft.members.length === 0) { errEl.textContent = 'Add at least one device.'; errEl.style.display = 'block'; return; }
+
+      const membersChanged = forceWriteLinks || draft.isNew || JSON.stringify(draft.members) !== draft.originalMembersJson;
+      const busyLabel = membersChanged ? 'Writing Links...' : 'Saving...';
+      const bannerMsg = membersChanged
+        ? `Writing Scene "${name}" links to PLM & devices...`
+        : `Saving details for Scene "${name}"...`;
+
+      try {
+        await withBusy(btnEl, busyLabel, bannerMsg, async () => {
+          const url = draft.isNew ? `${API}/scenes` : `${API}/scenes/${draft.group}`;
+          const method = draft.isNew ? 'POST' : 'PUT';
+          const payload = draft.isNew
+            ? { name, areaName, room, notes, allowDiscreteBrightness, hidden, members: draft.members }
+            : membersChanged
+              ? { name, areaName, room, notes, allowDiscreteBrightness, hidden, group: draft.group, members: draft.members }
+              : { name, areaName, room, notes, allowDiscreteBrightness, hidden, group: draft.group };
+          const res = await apiFetch(url, {
+            method,
+            body: JSON.stringify(payload)
+          });
+          const savedGroup = res?.scene?.group || draft.group;
+          drawerDirty = false;
+          sceneDrafts.delete(sceneKey);
+          toast(forceWriteLinks ? `Re-wrote links for "${name}"` : `Saved scene "${name}"`);
+          await loadState();
+          if (draft.isNew) {
+            const nextOpen = (route.open || []).map(t => t === 'scene:new' ? `scene:${savedGroup}` : t);
+            syncUrl({ scene: String(savedGroup), open: [...new Set(nextOpen)] }, true);
+          }
+          renderDrawer(true);
+        });
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      }
+    }
+
+    document.getElementById('btn-save-scene').onclick = (e) => submitSceneSave(e.currentTarget, false);
+    const rewriteBtn = document.getElementById('btn-rewrite-scene');
+    if (rewriteBtn) rewriteBtn.onclick = (e) => submitSceneSave(e.currentTarget, true);
+  }
+
+  function renderDrawer(force = false) {
+    const drawer = document.getElementById('drawer');
+    const validOpen = (route.open || []).filter(tok => {
+      if (isSceneTabToken(tok)) {
+        const k = tok.slice(6);
+        return k === 'new' || !!state.scenes[k] || (state.plm?.links || []).some(l => String(l.group) === k);
+      }
+      return !!state.devices[tok];
+    });
+    const activeSceneKey = route.scene || null;
+    const dev = (!activeSceneKey && route.device) ? state.devices[route.device] : null;
+    const activeToken = activeSceneKey ? `scene:${activeSceneKey}` : (dev ? dev.address : null);
+
+    if (!activeToken || (activeSceneKey && !validOpen.includes(activeToken) && activeSceneKey !== 'new')) {
+      drawer.classList.remove('open');
+      drawerRenderedKey = null;
+      drawerDirty = false;
+      return;
+    }
+    if (!validOpen.includes(activeToken)) validOpen.push(activeToken);
+    drawer.classList.add('open');
+
+    // Render unified multi-tab bar (Devices + Scenes)
+    const tabsEl = document.getElementById('drawer-tabs');
+    tabsEl.innerHTML = validOpen.map(tok => {
+      const isActive = tok === activeToken;
+      if (isSceneTabToken(tok)) {
+        const scKey = tok.slice(6);
+        const sc = scKey === 'new' ? null : state.scenes[scKey];
+        const draft = sceneDrafts.get(scKey);
+        const label = scKey === 'new'
+          ? (draft?.name || 'New Scene')
+          : (sc?.name || `Scene ${scKey}`);
+        const title = scKey === 'new' ? 'New Scene' : `${sc ? formatFullSceneName(sc) : `Scene ${scKey}`} (Group ${scKey})`;
+        return `
+          <div class="drawer-tab${isActive ? ' active' : ''}" data-tab-token="${esc(tok)}" title="${esc(title)}">
+            <span class="dot" style="background:#7e22ce;"></span>
+            <span class="drawer-tab-label">${esc(label)}</span>
+            <span class="drawer-tab-close" data-close-tab="${esc(tok)}" title="Close tab">×</span>
+          </div>
+        `;
+      }
+      const d = state.devices[tok];
+      const label = (d.name && d.name !== tok) ? d.name : tok;
+      return `
+        <div class="drawer-tab${isActive ? ' active' : ''}" data-tab-token="${esc(tok)}" title="${esc(formatFullDeviceName(d))} (${esc(tok)})">
+          <span class="${statusDotClass(d)}"></span>
+          <span class="drawer-tab-label">${esc(label)}</span>
+          <span class="drawer-tab-close" data-close-tab="${esc(tok)}" title="Close tab">×</span>
+        </div>
+      `;
+    }).join('');
+    tabsEl.querySelectorAll('.drawer-tab').forEach(el => {
+      el.onclick = (e) => {
+        if (e.target.dataset.closeTab) {
+          e.stopPropagation();
+          closeDrawerTab(e.target.dataset.closeTab);
+        } else {
+          const tok = el.dataset.tabToken;
+          if (isSceneTabToken(tok)) {
+            syncUrl({ scene: tok.slice(6), open: validOpen });
+          } else {
+            syncUrl({ device: tok, open: validOpen });
+          }
+        }
+      };
+    });
+
+    if (activeSceneKey) {
+      renderSceneDrawer(activeSceneKey, force);
+      return;
+    }
+
+    document.getElementById('drawer-title').textContent = dev.name || dev.address;
+    document.getElementById('drawer-addr').textContent = `${dev.address}${dev.description ? ' · ' + dev.description : ''}`;
+
+    // Preserve active focus and unsaved form edits while background PLM queue events arrive
+    const drawerBodyEl = document.getElementById('drawer-body');
+    const activeEl = document.activeElement;
+    const isEditingInsideDrawer = !!(activeEl && drawerBodyEl.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName));
+    if (!force && drawerRenderedKey === dev.address && (isEditingInsideDrawer || drawerDirty)) {
+      return;
+    }
+    if (drawerRenderedKey !== dev.address) {
+      drawerDirty = false;
+    }
+    drawerRenderedKey = dev.address;
+
+    const caps = dev.capabilities || { controls: { onOff: true, dimmable: false } };
+    const isDimmer = !!(caps.controls && caps.controls.dimmable);
+    const hasOnOff = !caps.controls || caps.controls.onOff !== false;
+    const seenMem = new Set();
+    const cachedLinks = (Array.isArray(dev.links) ? dev.links : []).filter(l => {
+      if (!l.Type?.active || l.deviceAddress === '00.00.00') return false;
+      if (Array.isArray(l.address) && l.address.length === 2) {
+        const k = `${l.address[0]}-${l.address[1]}`;
+        if (seenMem.has(k)) return false;
+        seenMem.add(k);
+      }
+      return true;
+    });
+    const plmAddrUpper = (state.plm?.address || '').toUpperCase();
+    const plmLinkedAddrs = new Set((state.plm?.links || []).map(l => String(l.device || '').toUpperCase()));
+
+    document.getElementById('drawer-body').innerHTML = `
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${dev.unlinked ? '<button id="d-relink" class="btn btn-primary btn-sm">Re-Link to PLM</button>' : ''}
+        <button id="d-sync" class="btn btn-sm" title="Identify device, read live state, settings, and link database">Sync</button>
+        ${!caps.controls?.batteryPowered ? '<button id="d-beep" class="btn btn-sm" title="Send Insteon Beep (0x30) to locate switch">Beep</button>' : ''}
+        <button id="d-restore" class="btn btn-sm" title="Rewrite PLM link, scene links, and cached settings to this device">Restore Device</button>
+        ${dev.areaId ? '<button id="d-unplace" class="btn btn-sm">Remove from Map</button>' : ''}
+        <button id="d-delete" class="btn btn-sm btn-danger">Remove Device</button>
+      </div>
+
+      ${hasOnOff ? (() => {
+        const hasLevel = typeof dev.level === 'number';
+        const isOn = hasLevel && dev.level > 0;
+        const sliderVal = hasLevel ? dev.level : 0;
+        const isDualOutlet = !!(caps.controls && caps.controls.dualOutlet);
+        const hasSensorIn = !!(caps.controls && caps.controls.sensorInput);
+        const stateBadge = !hasLevel
+          ? '<span class="badge badge-gray">Unknown</span>'
+          : isOn
+            ? `<span class="badge badge-yellow">${isDimmer ? `ON · ${dev.level}%` : 'ON'}</span>`
+            : '<span class="badge badge-gray">OFF</span>';
+        const sensorBadge = hasSensorIn
+          ? (dev.sensorState === true
+              ? ' <span class="badge badge-green">Sensor: Closed</span>'
+              : dev.sensorState === false
+                ? ' <span class="badge badge-gray">Sensor: Open</span>'
+                : ' <span class="badge badge-gray">Sensor: ?</span>')
+          : '';
+        return `
+      <div>
+        <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Control &nbsp;${stateBadge}${sensorBadge}</span>
+          <button id="d-refresh-state" class="btn btn-sm" style="text-transform:none; letter-spacing:0; font-weight:500;">↻ Refresh</button>
+        </div>
+        ${isDualOutlet ? `
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span style="font-size:12px;">Top Outlet <span class="badge ${dev.outletState?.top ? 'badge-yellow' : 'badge-gray'}">${dev.outletState ? (dev.outletState.top ? 'ON' : 'OFF') : '?'}</span></span>
+              <div style="display:flex; gap:5px;">
+                <button id="d-out-top-on" class="btn btn-sm ${dev.outletState?.top ? 'btn-primary' : ''}">On</button>
+                <button id="d-out-top-off" class="btn btn-sm ${dev.outletState && !dev.outletState.top ? 'btn-primary' : ''}">Off</button>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span style="font-size:12px;">Bottom Outlet <span class="badge ${dev.outletState?.bottom ? 'badge-yellow' : 'badge-gray'}">${dev.outletState ? (dev.outletState.bottom ? 'ON' : 'OFF') : '?'}</span></span>
+              <div style="display:flex; gap:5px;">
+                <button id="d-out-bot-on" class="btn btn-sm ${dev.outletState?.bottom ? 'btn-primary' : ''}">On</button>
+                <button id="d-out-bot-off" class="btn btn-sm ${dev.outletState && !dev.outletState.bottom ? 'btn-primary' : ''}">Off</button>
+              </div>
+            </div>
+          </div>
+        ` : `
+        <div class="control-row">
+          <button id="d-on" class="btn ${isOn ? 'btn-primary' : ''} btn-sm">On</button>
+          <button id="d-off" class="btn ${hasLevel && !isOn ? 'btn-primary' : ''} btn-sm">Off</button>
+          <button id="d-fast-on" class="btn btn-sm">Fast On</button>
+          <button id="d-fast-off" class="btn btn-sm">Fast Off</button>
+        </div>
+        ${isDimmer ? `
+          <div style="display:flex; align-items:center; gap:6px; margin-top:10px;">
+            <button id="d-dim-down" class="btn btn-sm" title="Dim one step (0x16)" style="padding:2px 7px;">−</button>
+            <input id="d-dim" type="range" min="0" max="100" value="${sliderVal}" style="flex:1;">
+            <button id="d-dim-up" class="btn btn-sm" title="Brighten one step (0x15)" style="padding:2px 7px;">+</button>
+            <span id="d-dim-val" style="width:36px; text-align:right;">${sliderVal}%</span>
+            <button id="d-dim-go" class="btn btn-sm">Set</button>
+          </div>
+        ` : ''}
+        `}
+      </div>
+      `;
+      })() : ''}
+
+      ${renderKeypadBacklightsSection(dev)}
+
+      <div>
+        <div class="section-title">Organization</div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="field"><label>Name</label><input id="d-name" type="text" value="${esc(dev.name || '')}" placeholder="e.g. Recessed Lights"></div>
+          <div style="display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:8px;">
+            <div class="field">
+              <label>Area</label>
+              <input id="d-area" type="text" list="insteon-areas-datalist" value="${esc(getDeviceAreaLabel(dev))}" placeholder="e.g. Upstairs">
+            </div>
+            <div class="field">
+              <label>Room</label>
+              <input id="d-room" type="text" list="insteon-rooms-datalist" value="${esc(dev.room || '')}" placeholder="e.g. Garage">
+            </div>
+          </div>
+          ${hasOnOff ? (() => {
+            const peers = getLinkedPeerDevices(dev);
+            return `
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+            <input id="d-is-remote" type="checkbox" ${dev.role === 'remote' ? 'checked' : ''}>
+            <span>No wired load (virtual 3-way remote)</span>
+          </label>
+          ${peers.length > 0 ? `
+            <div style="font-size:12px; color:var(--muted);">
+              Linked peers: ${peers.map(p => `<a href="#" data-jump-peer="${esc(p)}">${esc(state.devices[p]?.name || p)}</a>`).join(', ')}
+            </div>
+          ` : ''}
+          `;
+          })() : ''}
+          <div class="field"><label>Notes</label><textarea id="d-notes" rows="2">${esc(dev.notes || '')}</textarea></div>
+          <button id="d-save-meta" class="btn btn-primary btn-sm" style="align-self:flex-start;">Save</button>
+        </div>
+      </div>
+
+      ${renderHardwareSettingsSection(dev)}
+
+      ${renderLinkedFlowNodesSection(flowNodes.devices?.[dev.address], 'device')}
+
+      <div>
+        <div class="section-title">Hardware Info</div>
+        <div style="font-size:12px; color:var(--muted); display:grid; grid-template-columns:110px minmax(0, 1fr); gap:4px 8px; overflow-wrap:anywhere;">
+          <span>Status</span><span style="color:var(--text);">${dev.unlinked ? 'Reachable — Not Linked to this PLM (link via Set button)' : dev.online === true ? 'Online' : dev.online === false ? 'No Response' : 'Not Scanned'}</span>
+          <span>Model</span><span style="color:var(--text);">${esc(dev.description || dev.model || 'Unknown')}</span>
+          <span>Cat / Subcat</span><span style="color:var(--text);">${esc(dev.cat || '—')} / ${esc(dev.subcat || '—')}</span>
+          <span>Firmware</span><span style="color:var(--text);">${esc(dev.firmware || '—')}</span>
+          <span>Last Seen</span><span style="color:var(--text);">${esc(fmtTime(dev.lastSeen))}</span>
+          <span>EEPROM Synced</span><span style="color:var(--text);">${esc(fmtTime(dev.lastSynced))}</span>
+          ${caps.controls?.batteryPowered ? `
+            <span>Last Heartbeat</span><span style="color:var(--text);">${esc(fmtTime(dev.lastHeartbeat))}</span>
+            <span>Battery</span><span>${dev.batteryLow === true ? '<span class="badge badge-red">Low</span>' : dev.lastHeartbeat ? '<span class="badge badge-green">OK</span>' : '<span class="badge badge-gray">Unknown</span>'}</span>
+          ` : ''}
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title" style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span>Links (${cachedLinks.length})</span>
+          <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+          ${cachedLinks.length > 0 ? `
+            <select id="d-link-view" style="font-size:11px; padding:2px 6px; text-transform:none; letter-spacing:0; font-weight:500;">
+              <option value="semantic" ${route.linkView !== 'group' ? 'selected' : ''}>Grouped</option>
+              <option value="group" ${route.linkView === 'group' ? 'selected' : ''}>By G#</option>
+            </select>
+          ` : ''}
+          ${(() => {
+            const seen = new Set();
+            let dupCount = 0;
+            for (const l of cachedLinks) {
+              const k = `${(l.deviceAddress || '').toUpperCase()}:${l.group}:${l.Type?.control ? 1 : 0}:${l.data3 ?? 0}`;
+              if (seen.has(k)) dupCount++;
+              else seen.add(k);
+            }
+            return dupCount > 0
+              ? `<button id="d-dedupe-links" class="btn btn-sm" style="text-transform:none; letter-spacing:0; font-weight:500;" title="Remove ${dupCount} duplicate link record(s) from this device's EEPROM">Clean Duplicates (${dupCount})</button>`
+              : '';
+          })()}
+          ${cachedLinks.some(l => {
+            const p = (l.deviceAddress || '').toUpperCase();
+            return p !== plmAddrUpper && !(!!state.devices[p] && plmLinkedAddrs.has(p));
+          })
+            ? `<button id="d-clear-all-links" class="btn btn-sm btn-danger" style="text-transform:none; letter-spacing:0; font-weight:500;" title="Delete links to unmanaged devices and external hubs (keeps this PLM and managed devices)">Clear Unmanaged Links</button>`
+            : ''}
+          </div>
+        </div>
+        ${cachedLinks.length === 0
+          ? `<div style="font-size:12px; color:var(--muted);">No cached device links yet. Click <strong>Sync</strong> to read this device's link database.</div>`
+          : (() => {
+              const renderLinkCard = (l, opts = {}) => {
+                const peerAddr = (l.deviceAddress || '').toUpperCase();
+                const isPlm = peerAddr === plmAddrUpper;
+                const peerDev = state.devices[peerAddr];
+                const isExternalHub = !isPlm && (
+                  peerDev?.cat === '0x03' ||
+                  /powerlinc|modem|hub/i.test(peerDev?.description || peerDev?.model || '')
+                );
+                const isKnown = isPlm || (!!peerDev && plmLinkedAddrs.has(peerAddr));
+                const isUnmanaged = !isKnown;
+                const memHex = Array.isArray(l.address) && l.address.length === 2
+                  ? l.address.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('')
+                  : '';
+                const sc = (isPlm && l.group >= 2) ? state.scenes[String(l.group)] : null;
+                const titleHtml = (opts.showSceneTitle && sc)
+                  ? `<a href="#" data-open-scene="${sc.group}" style="text-decoration:none; font-weight:500; color:var(--nr-blue);">${esc(formatFullSceneName(sc))}</a>`
+                  : (isKnown && !isPlm)
+                    ? `<a href="#" data-jump-peer="${esc(peerAddr)}" style="text-decoration:none; font-weight:500;">${esc(formatDeviceRef(peerAddr))}</a>`
+                    : `<span>${esc(formatDeviceRef(peerAddr))}</span>`;
+                const subNote = isPlm
+                  ? (opts.showSceneTitle && sc ? `PLM Scene · Group ${l.group}` : (l.group >= 2 && sc ? `Scene: ${sc.name}` : ''))
+                  : isExternalHub ? 'External PLM / Hub' : isKnown ? '' : 'Not linked to this PLM';
+                return `
+                  <div style="background:${isUnmanaged ? '#fffbeb' : 'var(--panel-2)'}; padding:6px 8px; border-radius:4px; border:1px solid ${isUnmanaged ? '#f3dfa2' : 'var(--border-light)'};${isUnmanaged ? ' border-left:3px solid #d97706;' : ''} display:flex; flex-direction:column; gap:5px;" title="${memHex ? 'EEPROM 0x' + memHex : ''}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; overflow-wrap:anywhere;">${titleHtml}</span>
+                      <span class="badge ${l.Type?.control ? 'badge-blue' : 'badge-green'}" style="flex-shrink:0;">${l.Type?.control ? 'Controller' : 'Responder'} · G${l.group}${(!l.Type?.control && l.data3 > 1) ? ` · Btn ${l.data3}` : ''}</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                      <span style="font-size:11px; color:var(--muted);">${esc(subNote)}</span>
+                      <div style="display:flex; gap:4px;">
+                        ${(!isKnown && !isExternalHub) ? `<button class="btn btn-sm btn-primary" data-adopt-peer="${esc(peerAddr)}" title="Link ${esc(peerAddr)} to this PLM and adopt into Insteon Manager" style="padding:1px 6px; font-size:11px;">Adopt</button>` : ''}
+                        ${(memHex && !l.Type?.control) ? `<button class="btn btn-sm" data-edit-link="${esc(memHex)}" data-edit-lvl="${Math.round(((Number(l.onLevel ?? 255)) / 255) * 100)}" data-edit-ramp="${Number(l.rampRate ?? 31)}" title="Edit responder on-level &amp; ramp rate (0x${memHex})" style="padding:1px 6px; font-size:11px;">Edit</button>` : ''}
+                        ${memHex ? `<button class="btn btn-sm btn-danger" data-del-link="${esc(memHex)}" data-del-peer="${esc(peerAddr)}" title="Delete this link record (0x${memHex}) from ${esc(dev.address)} EEPROM" style="padding:1px 6px; font-size:11px;">✕</button>` : ''}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              };
+
+              const groupHeader = (title, count) =>
+                `<div style="font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.4px; margin-top:4px; display:flex; justify-content:space-between; align-items:center;"><span>${title}</span><span class="badge badge-gray" style="font-size:10px; padding:0 5px;">${count}</span></div>`;
+
+              if (route.linkView === 'group') {
+                const byGroup = new Map();
+                for (const l of cachedLinks) {
+                  const g = Number(l.group ?? 0);
+                  if (!byGroup.has(g)) byGroup.set(g, []);
+                  byGroup.get(g).push(l);
+                }
+                const sortedGroups = [...byGroup.keys()].sort((a, b) => a - b);
+                return `<div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">
+                  ${sortedGroups.map(g => {
+                    const list = byGroup.get(g);
+                    const sc = g >= 2 ? state.scenes[String(g)] : null;
+                    const hdr = sc
+                      ? `Group ${g} · <a href="#" data-open-scene="${g}" style="color:var(--nr-blue); text-decoration:none; text-transform:none; letter-spacing:0;">${esc(sc.name)}</a>`
+                      : `Group ${g}`;
+                    return `${groupHeader(hdr, list.length)}${list.map(l => renderLinkCard(l)).join('')}`;
+                  }).join('')}
+                </div>`;
+              }
+
+              // Default: Semantic 4-bucket grouping
+              const sceneLinks = [];
+              const peerLinks = [];
+              const plmBaseLinks = [];
+              const unmanagedLinks = [];
+
+              for (const l of cachedLinks) {
+                const peerAddr = (l.deviceAddress || '').toUpperCase();
+                const isPlm = peerAddr === plmAddrUpper;
+                const peerDev = state.devices[peerAddr];
+                const isKnown = isPlm || (!!peerDev && plmLinkedAddrs.has(peerAddr));
+                if (isPlm && l.group >= 2) sceneLinks.push(l);
+                else if (isPlm) plmBaseLinks.push(l);
+                else if (isKnown) peerLinks.push(l);
+                else unmanagedLinks.push(l);
+              }
+
+              sceneLinks.sort((a, b) => Number(a.group) - Number(b.group));
+              peerLinks.sort((a, b) => formatDeviceRef(a.deviceAddress).localeCompare(formatDeviceRef(b.deviceAddress)) || Number(a.group) - Number(b.group));
+              unmanagedLinks.sort((a, b) => (a.deviceAddress || '').localeCompare(b.deviceAddress || '') || Number(a.group) - Number(b.group));
+
+              let html = '<div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">';
+              if (sceneLinks.length > 0) {
+                html += groupHeader('Managed Scenes', sceneLinks.length);
+                html += sceneLinks.map(l => renderLinkCard(l, { showSceneTitle: true })).join('');
+              }
+              if (peerLinks.length > 0) {
+                html += groupHeader('3-Way / Peer Devices', peerLinks.length);
+                html += peerLinks.map(l => renderLinkCard(l)).join('');
+              }
+              if (plmBaseLinks.length > 0) {
+                html += groupHeader('This PLM (Base Link)', plmBaseLinks.length);
+                html += plmBaseLinks.map(l => renderLinkCard(l)).join('');
+              }
+              if (unmanagedLinks.length > 0) {
+                const collapseUnmanaged = unmanagedLinks.length > 4 && (sceneLinks.length + peerLinks.length + plmBaseLinks.length) > 0;
+                const body = unmanagedLinks.map(l => renderLinkCard(l)).join('');
+                if (collapseUnmanaged) {
+                  html += `
+                    <details style="margin-top:4px;">
+                      <summary style="font-size:11px; font-weight:600; color:#b45309; text-transform:uppercase; letter-spacing:0.4px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; padding:4px 0;">
+                        <span>▸ Unmanaged / External Links</span>
+                        <span class="badge badge-yellow" style="font-size:10px; padding:0 5px;">${unmanagedLinks.length}</span>
+                      </summary>
+                      <div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">${body}</div>
+                    </details>
+                  `;
+                } else {
+                  html += groupHeader('<span style="color:#b45309;">Unmanaged / External</span>', unmanagedLinks.length);
+                  html += body;
+                }
+              }
+              html += '</div>';
+              return html;
+            })()
+        }
+      </div>
+    `;
+
+    const relinkBtn = document.getElementById('d-relink');
+    if (relinkBtn) {
+      relinkBtn.onclick = async (e) => {
+        try {
+          await withBusy(e.currentTarget, 'Linking...', `Linking ${dev.address} to PLM...`, async () => {
+            await apiFetch(`${API}/devices/add`, {
+              method: 'POST',
+              body: JSON.stringify({ address: dev.address, name: dev.name, room: dev.room })
+            });
+            toast(`Linked ${dev.name || dev.address} — syncing EEPROM...`);
+            await loadState();
+          });
+        } catch (err) { toast(`Re-link failed: ${err.message}`); }
+      };
+    }
+    document.getElementById('d-sync').onclick = (e) => syncDevice(dev.address, e.currentTarget);
+    const beepBtn = document.getElementById('d-beep');
+    if (beepBtn) {
+      beepBtn.onclick = (e) => sendDeviceCommand(dev.address, 'beep', undefined, e.currentTarget);
+    }
+    const restoreBtn = document.getElementById('d-restore');
+    if (restoreBtn) {
+      restoreBtn.onclick = async (e) => {
+        if (!confirm(`Restore ${dev.name || dev.address} (${dev.address})?\n\nThis rewrites its PLM link, all managed scene links, and cached operating settings to the device EEPROM.`)) return;
+        try {
+          await withBusy(e.currentTarget, 'Restoring...', `Restoring links & settings to ${dev.address}...`, async () => {
+            const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/restore`, { method: 'POST' });
+            const errNote = r.errors?.length ? ` (${r.errors.length} warning(s))` : '';
+            toast(`Restored ${dev.name || dev.address}: ${r.linksWritten} link(s), ${r.settingsWritten} setting(s)${errNote}`);
+            await loadState();
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Restore failed: ${err.message}`); }
+      };
+    }
+    if (hasOnOff) {
+      document.getElementById('d-refresh-state').onclick = (e) => queryDeviceStatus(dev.address, e.currentTarget);
+      if (caps.controls?.dualOutlet) {
+        document.getElementById('d-out-top-on').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-top-on', undefined, e.currentTarget);
+        document.getElementById('d-out-top-off').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-top-off', undefined, e.currentTarget);
+        document.getElementById('d-out-bot-on').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-bottom-on', undefined, e.currentTarget);
+        document.getElementById('d-out-bot-off').onclick = (e) => sendDeviceCommand(dev.address, 'outlet-bottom-off', undefined, e.currentTarget);
+      } else {
+        document.getElementById('d-on').onclick = (e) => sendDeviceCommand(dev.address, 'on', undefined, e.currentTarget);
+        document.getElementById('d-off').onclick = (e) => sendDeviceCommand(dev.address, 'off', undefined, e.currentTarget);
+        document.getElementById('d-fast-on').onclick = (e) => sendDeviceCommand(dev.address, 'fast-on', undefined, e.currentTarget);
+        document.getElementById('d-fast-off').onclick = (e) => sendDeviceCommand(dev.address, 'fast-off', undefined, e.currentTarget);
+      }
+    }
+    if (isDimmer && !caps.controls?.dualOutlet) {
+      const slider = document.getElementById('d-dim');
+      slider.oninput = () => document.getElementById('d-dim-val').textContent = `${slider.value}%`;
+      document.getElementById('d-dim-go').onclick = (e) => {
+        const val = Number(slider.value);
+        sendDeviceCommand(dev.address, val === 0 ? 'off' : 'dim', val, e.currentTarget);
+      };
+      const dimDown = document.getElementById('d-dim-down');
+      const dimUp = document.getElementById('d-dim-up');
+      if (dimDown) dimDown.onclick = (e) => sendDeviceCommand(dev.address, 'dim-step', undefined, e.currentTarget);
+      if (dimUp) dimUp.onclick = (e) => sendDeviceCommand(dev.address, 'brighten', undefined, e.currentTarget);
+    }
+    const unplaceBtn = document.getElementById('d-unplace');
+    if (unplaceBtn) {
+      unplaceBtn.onclick = async (e) => {
+        await withBusy(e.currentTarget, 'Removing...', `Removing ${dev.name || dev.address} from area map...`, async () => {
+          await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ areaId: null, x: null, y: null })
+          });
+          toast(`Removed ${dev.name || dev.address} from area map`);
+        });
+      };
+    }
+
+    const kpModeEl = document.getElementById('d-keypad-mode');
+    if (kpModeEl) {
+      kpModeEl.onchange = async () => {
+        const modeVal = Number(kpModeEl.value) === 8 ? 8 : 6;
+        try {
+          await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ keypadMode: modeVal })
+          });
+          toast(`Set ${dev.name || dev.address} layout to ${modeVal}-button`);
+          await loadState();
+          renderDrawer(true);
+        } catch (err) { toast(`Update failed: ${err.message}`); }
+      };
+    }
+
+    drawerBodyEl.querySelectorAll('[data-kp-create]').forEach(btn => {
+      btn.onclick = async (e) => {
+        const buttonNum = Number(btn.dataset.kpCreate);
+        const label = btn.dataset.kpLabel || `Button ${buttonNum}`;
+        try {
+          await withBusy(e.currentTarget, 'Creating...', `Creating backlight scene for ${dev.name || dev.address} ${label}...`, async () => {
+            const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/keypad-backlights`, {
+              method: 'POST',
+              body: JSON.stringify({ buttons: [{ button: buttonNum, label }] })
+            });
+            const grp = r.scenes?.[0]?.group;
+            toast(`Created ${label} backlight scene${grp ? ` (Group ${grp})` : ''}`);
+            await loadState();
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Create failed: ${err.message}`); }
+      };
+    });
+
+    const kpCreateAllBtn = document.getElementById('d-kp-create-all');
+    if (kpCreateAllBtn) {
+      kpCreateAllBtn.onclick = async (e) => {
+        const mode = getKeypadMode(dev);
+        const missing = getKeypadSecondaryButtons(mode)
+          .filter(b => !findKeypadBacklightScene(dev.address, b.num))
+          .map(b => ({ button: b.num, label: b.label }));
+        if (missing.length === 0) return;
+        try {
+          await withBusy(e.currentTarget, 'Creating...', `Creating ${missing.length} backlight scene(s) for ${dev.name || dev.address}...`, async () => {
+            const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/keypad-backlights`, {
+              method: 'POST',
+              body: JSON.stringify({ buttons: missing })
+            });
+            toast(`Created ${r.scenes?.length || missing.length} backlight scene(s)`);
+            await loadState();
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Create failed: ${err.message}`); }
+      };
+    }
+
+    drawerBodyEl.querySelectorAll('[data-kp-cmd]').forEach(btn => {
+      btn.onclick = async (e) => {
+        const group = btn.dataset.kpGroup;
+        const cmd = btn.dataset.kpCmd;
+        const label = btn.dataset.kpLabel || `Group ${group}`;
+        try {
+          await withBusy(e.currentTarget, 'Sending...', `Turning ${label} backlight ${cmd.toUpperCase()} (Scene ${group})...`, async () => {
+            await apiFetch(`${API}/scenes/${encodeURIComponent(group)}/command`, {
+              method: 'POST',
+              body: JSON.stringify({ status: cmd })
+            });
+            toast(`${label} backlight ${cmd.toUpperCase()} sent`);
+          });
+        } catch (err) { toast(`Backlight command failed: ${err.message}`); }
+      };
+    });
+
+    drawerBodyEl.querySelectorAll('[data-kp-del]').forEach(btn => {
+      btn.onclick = async (e) => {
+        const group = Number(btn.dataset.kpDel);
+        const label = btn.dataset.kpLabel || `Group ${group}`;
+        if (!confirm(`Delete ${label} backlight dummy scene (Group ${group}) and remove its links from the PLM and keypad?`)) return;
+        try {
+          await withBusy(e.currentTarget, 'Deleting...', `Deleting ${label} backlight scene (Group ${group})...`, async () => {
+            await apiFetch(`${API}/scenes/${group}`, { method: 'DELETE' });
+            toast(`Deleted ${label} backlight scene`);
+            await loadState();
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Delete failed: ${err.message}`); }
+      };
+    });
+    drawerBodyEl.querySelectorAll('[data-kp-toggle]').forEach(sel => {
+      sel.onchange = async () => {
+        const button = Number(sel.dataset.kpToggle);
+        const label = sel.dataset.kpLabel || `Button ${button}`;
+        const toggleMode = sel.value;
+        try {
+          await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/keypad-button`, {
+            method: 'POST',
+            body: JSON.stringify({ button, toggleMode })
+          });
+          toast(`Set ${label} mode to ${toggleMode}`);
+        } catch (err) { toast(`Button mode failed: ${err.message}`); }
+      };
+    });
+
+    const eOnLevel = document.getElementById('e-onLevel');
+    if (eOnLevel) {
+      eOnLevel.oninput = () => document.getElementById('e-onLevel-pct').textContent = `${eOnLevel.value}%`;
+    }
+    const eLedBright = document.getElementById('e-ledBrightness');
+    if (eLedBright) {
+      eLedBright.oninput = () => document.getElementById('e-ledBrightness-pct').textContent = `${Math.round((Number(eLedBright.value) / 127) * 100)}%`;
+    }
+    const eMotionCd = document.getElementById('e-motionCountdown');
+    if (eMotionCd) {
+      eMotionCd.oninput = () => document.getElementById('e-motionCountdown-val').textContent = `${((Number(eMotionCd.value) + 1) * 0.5).toFixed(1)} min`;
+    }
+    const eLightSens = document.getElementById('e-lightSensitivity');
+    if (eLightSens) {
+      eLightSens.oninput = () => document.getElementById('e-lightSensitivity-val').textContent = `${eLightSens.value}`;
+    }
+    const clearPendingBtn = document.getElementById('d-clear-pending');
+    if (clearPendingBtn) {
+      clearPendingBtn.onclick = async () => {
+        await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/pending-writes`, { method: 'DELETE' });
+        toast('Cleared queued writes');
+        renderDrawer(true);
+      };
+    }
+
+    function collectChangedEepromSettings() {
+      const cfg = dev.config || {};
+      const ext = dev.extendedConfig || {};
+      const changed = {};
+      document.querySelectorAll('#drawer-body [data-eeprom-bool]').forEach(cb => {
+        const key = cb.dataset.eepromBool;
+        if (Boolean(cb.checked) !== Boolean(cfg[key])) {
+          changed[key] = cb.checked;
+        }
+      });
+      const relayModeEl = document.getElementById('e-relayMode');
+      if (relayModeEl && relayModeEl.value !== (cfg.relayMode || 'latching')) {
+        changed.relayMode = relayModeEl.value;
+      }
+      const momDurEl = document.getElementById('e-momentaryDuration');
+      if (momDurEl) {
+        const v = Number(momDurEl.value);
+        if (Number.isFinite(v) && Math.abs(v - Number(cfg.momentaryDuration ?? 2.0)) >= 0.05) {
+          changed.momentaryDuration = v;
+        }
+      }
+      const rampEl = document.getElementById('e-rampRate');
+      if (rampEl && Number(rampEl.value) !== Number(ext.rampRate)) {
+        changed.rampRate = Number(rampEl.value);
+      }
+      if (eOnLevel) {
+        const byteVal = Math.round((Number(eOnLevel.value) / 100) * 255);
+        const origPct = Math.max(1, Math.round((Number(ext.onLevel) / 255) * 100));
+        if (Number(eOnLevel.value) !== origPct) {
+          changed.onLevel = byteVal;
+        }
+      }
+      if (eLedBright && Number(eLedBright.value) !== Number(ext.ledBrightness ?? 64)) {
+        changed.ledBrightness = Number(eLedBright.value);
+      }
+      if (eMotionCd && Number(eMotionCd.value) !== Number(ext.motionCountdown ?? 2)) {
+        changed.motionCountdown = Number(eMotionCd.value);
+      }
+      if (eLightSens && Number(eLightSens.value) !== Number(ext.lightSensitivity ?? 64)) {
+        changed.lightSensitivity = Number(eLightSens.value);
+      }
+      return changed;
+    }
+
+    const saveEepromBtn = document.getElementById('d-save-eeprom');
+    if (saveEepromBtn) {
+      saveEepromBtn.onclick = async (e) => {
+        const changed = collectChangedEepromSettings();
+        if (Object.keys(changed).length === 0) {
+          toast('No preference changes to write');
+          return;
+        }
+        try {
+          await withBusy(e.currentTarget, 'Writing...', `Writing ${Object.keys(changed).length} preference(s) to ${dev.address} EEPROM...`, async () => {
+            await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/settings`, {
+              method: 'PUT',
+              body: JSON.stringify({ settings: changed })
+            });
+            drawerDirty = false;
+            toast(`Saved hardware preferences to ${dev.name || dev.address}`);
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Write failed: ${err.message}`); }
+      };
+    }
+    const queueEepromBtn = document.getElementById('d-queue-eeprom');
+    if (queueEepromBtn) {
+      queueEepromBtn.onclick = async (e) => {
+        const changed = collectChangedEepromSettings();
+        if (Object.keys(changed).length === 0) {
+          toast('No preference changes to queue');
+          return;
+        }
+        try {
+          const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/settings`, {
+            method: 'PUT',
+            body: JSON.stringify({ settings: changed, queueIfSleeping: true })
+          });
+          drawerDirty = false;
+          toast(`Queued ${Object.keys(changed).length} setting(s) for next wake (${r.pendingCount} pending)`);
+          renderDrawer(true);
+        } catch (err) { toast(`Queue failed: ${err.message}`); }
+      };
+    }
+
+    drawerBodyEl.querySelectorAll('[data-edit-link]').forEach(btn => {
+      btn.onclick = async (e) => {
+        const memHex = btn.dataset.editLink;
+        const curLvl = btn.dataset.editLvl || '100';
+        const curRamp = btn.dataset.editRamp || '31';
+        const lvlInput = prompt(`Responder On-Level % for link 0x${memHex} (0–100):`, curLvl);
+        if (lvlInput === null) return;
+        const rampInput = prompt(`Responder Ramp Rate index for link 0x${memHex} (0 = 9 min … 31 = 0.1 sec):`, curRamp);
+        if (rampInput === null) return;
+        const onLevel = Number(lvlInput);
+        const rampRate = Number(rampInput);
+        if (!Number.isFinite(onLevel) || onLevel < 0 || onLevel > 100 || !Number.isFinite(rampRate) || rampRate < 0 || rampRate > 31) {
+          toast('Invalid on-level (0–100) or ramp rate (0–31)');
+          return;
+        }
+        try {
+          await withBusy(e.currentTarget, 'Saving...', `Updating link 0x${memHex} on ${dev.address}...`, async () => {
+            await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/links/${encodeURIComponent(memHex)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ onLevel, rampRate })
+            });
+            toast(`Updated link 0x${memHex} (${onLevel}%, ramp ${rampRate})`);
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Update link failed: ${err.message}`); }
+      };
+    });
+
+    document.querySelectorAll('#drawer-body [data-jump-peer]').forEach(a => {
+      a.onclick = (e) => { e.preventDefault(); syncUrl({ device: a.dataset.jumpPeer }); };
+    });
+
+    document.querySelectorAll('#drawer-body [data-open-scene]').forEach(a => {
+      a.onclick = (e) => { e.preventDefault(); syncUrl({ scene: a.dataset.openScene }); };
+    });
+
+    document.querySelectorAll('#drawer-body [data-adopt-peer]').forEach(btn => {
+      btn.onclick = async (e) => {
+        const peer = btn.dataset.adoptPeer;
+        const name = prompt(`Friendly name for ${peer} (optional):`, peer);
+        if (name === null) return;
+        try {
+          await withBusy(e.currentTarget, 'Adopting...', `Adopting ${peer} into PLM...`, async () => {
+            const res = await apiFetch(`${API}/devices/add`, {
+              method: 'POST',
+              body: JSON.stringify({ address: peer, name: name.trim() || peer })
+            });
+            toast(`Adopted ${res.device.name} (${peer})`);
+            await loadState();
+          });
+        } catch (err) { toast(`Add failed: ${err.message}`); }
+      };
+    });
+
+    const linkViewEl = document.getElementById('d-link-view');
+    if (linkViewEl) {
+      linkViewEl.onchange = () => {
+        syncUrl({ linkView: linkViewEl.value === 'group' ? 'group' : 'semantic' }, true);
+        renderDrawer(true);
+      };
+    }
+
+    const dedupeLinksBtn = document.getElementById('d-dedupe-links');
+    if (dedupeLinksBtn) {
+      dedupeLinksBtn.onclick = async (e) => {
+        try {
+          await withBusy(e.currentTarget, 'Cleaning...', `Removing duplicate EEPROM link(s) on ${dev.address}...`, async () => {
+            const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/links/dedupe`, { method: 'POST' });
+            toast(`Removed ${r.removed || 0} duplicate link(s) from ${dev.name || dev.address}`);
+            await loadState();
+            renderDrawer(true);
+          });
+        } catch (err) { toast(`Clean duplicates failed: ${err.message}`); }
+      };
+    }
+
+    const clearAllLinksBtn = document.getElementById('d-clear-all-links');
+    if (clearAllLinksBtn) {
+      clearAllLinksBtn.onclick = async (e) => {
+        const unmanagedCount = cachedLinks.filter(l => {
+          const p = (l.deviceAddress || '').toUpperCase();
+          return p !== plmAddrUpper && !(!!state.devices[p] && plmLinkedAddrs.has(p));
+        }).length;
+        if (!confirm(`Clear all ${unmanagedCount} unmanaged link(s) from ${dev.name || dev.address} EEPROM?\n\nLinks to this PLM (${plmAddrUpper}) and managed devices will be preserved.`)) return;
+        try {
+          await withBusy(e.currentTarget, 'Clearing...', `Clearing ${unmanagedCount} unmanaged link(s) on ${dev.address}...`, async () => {
+            const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/links`, { method: 'DELETE' });
+            toast(`Cleared ${r.cleared || 0} unmanaged link(s) from ${dev.name || dev.address}`);
+          });
+        } catch (err) { toast(`Clear links failed: ${err.message}`); }
+      };
+    }
+
+    document.querySelectorAll('#drawer-body [data-del-link]').forEach(btn => {
+      btn.onclick = async (e) => {
+        const memHex = btn.dataset.delLink;
+        const peer = btn.dataset.delPeer;
+        if (!confirm(`Delete link to ${peer} (EEPROM 0x${memHex}) from ${dev.name || dev.address}?`)) return;
+        try {
+          await withBusy(e.currentTarget, 'Deleting...', `Clearing link 0x${memHex} on ${dev.address}...`, async () => {
+            await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/links/${encodeURIComponent(memHex)}`, {
+              method: 'DELETE'
+            });
+            toast(`Deleted link 0x${memHex} from ${dev.address}`);
+          });
+        } catch (err) { toast(`Delete failed: ${err.message}`); }
+      };
+    });
+
+    // Track unsaved edits inside the drawer so background SSE updates never wipe user input
+    drawerBodyEl.querySelectorAll('#d-name, #d-area, #d-room, #d-notes, #d-is-remote, [data-eeprom-bool], #e-rampRate, #e-onLevel').forEach(el => {
+      el.addEventListener('input', () => { drawerDirty = true; });
+      el.addEventListener('change', () => { drawerDirty = true; });
+    });
+
+    document.getElementById('d-save-meta').onclick = async (e) => {
+      await withBusy(e.currentTarget, 'Saving...', `Saving details for ${dev.address}...`, async () => {
+        const isRemoteEl = document.getElementById('d-is-remote');
+        const roleVal = isRemoteEl ? (isRemoteEl.checked ? 'remote' : 'load') : (dev.role || 'load');
+        const areaNameVal = document.getElementById('d-area').value.trim();
+        await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: document.getElementById('d-name').value.trim() || dev.address,
+            areaName: areaNameVal,
+            room: document.getElementById('d-room').value.trim(),
+            role: roleVal,
+            masterAddress: null,
+            notes: document.getElementById('d-notes').value
+          })
+        });
+        drawerDirty = false;
+        toast('Saved device details');
+        renderDrawer(true);
+      });
+    };
+    document.getElementById('d-delete').onclick = async (e) => {
+      if (!confirm(`Remove ${dev.name || dev.address} (${dev.address}) and delete its PLM links?`)) return;
+      try {
+        await withBusy(e.currentTarget, 'Removing...', `Removing ${dev.name || dev.address} (${dev.address}) and clearing PLM links...`, async () => {
+          const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}`, { method: 'DELETE' });
+          toast(`Removed ${dev.address} (${r.deletedPlmLinks || 0} PLM link(s) cleared)`);
+          syncUrl({ device: null });
+        });
+      } catch (err) { toast(`Remove failed: ${err.message}`); }
+    };
+  }
+
+  // ---------- Actions ----------
+  async function pingDevice(addr, btn) {
+    try {
+      await withBusy(btn, 'Pinging...', `Pinging ${addr} (ID Request)...`, async () => {
+        const res = await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/ping`, { method: 'POST' });
+        if (res.unlinked) {
+          toast(`${addr} is reachable, but not linked to this PLM — link via Set button`);
+        } else {
+          toast(res.online ? `${addr} is online (${res.device.description || res.device.model})` : `${addr}: no response`);
+        }
+      });
+    } catch (err) { toast(`Ping error: ${err.message}`); }
+  }
+
+  async function syncDevice(addr, btn) {
+    try {
+      await withBusy(btn, 'Syncing...', `Reading config & EEPROM link database from ${addr}...`, async () => {
+        await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/sync`, { method: 'POST' });
+        toast(`Synced and cached ${addr}`);
+      });
+    } catch (err) { toast(`Sync failed: ${err.message}`); }
+  }
+
+  async function queryDeviceStatus(addr, btn) {
+    try {
+      await withBusy(btn, 'Reading...', `Reading live state from ${addr}...`, async () => {
+        const res = await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/status`, { method: 'POST' });
+        toast(`${addr}: ${res.on ? `ON (${res.level}%)` : 'OFF'}`);
+      });
+    } catch (err) { toast(`Status read failed: ${err.message}`); }
+  }
+
+  async function sendDeviceCommand(addr, command, level, btn) {
+    try {
+      await withBusy(btn, 'Sending...', `Sending ${command}${level ? ' ' + level + '%' : ''} to ${addr}...`, async () => {
+        await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/command`, {
+          method: 'POST',
+          body: JSON.stringify({ command, level })
+        });
+        toast(`${addr}: ${command}${level ? ' ' + level + '%' : ''}`);
+      });
+    } catch (err) { toast(`Command failed: ${err.message}`); }
+  }
+
+  async function scanAllOnline() {
+    if (scanning) return;
+    const addresses = Object.keys(state.devices);
+    if (!addresses.length) return;
+    scanning = true;
+    const banner = document.getElementById('scan-banner');
+    const fill = document.getElementById('scan-fill');
+    const text = document.getElementById('scan-text');
+    banner.classList.add('show');
+    document.getElementById('btn-scan-all').disabled = true;
+
+    let onlineCount = 0;
+    for (let i = 0; i < addresses.length; i++) {
+      const addr = addresses[i];
+      text.textContent = `Scanning ${i + 1} / ${addresses.length}: ${addr}...`;
+      fill.style.width = `${Math.round((i / addresses.length) * 100)}%`;
+      try {
+        const r = await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/ping`, { method: 'POST' });
+        if (r.online) onlineCount++;
+      } catch {}
+    }
+
+    fill.style.width = '100%';
+    text.textContent = `Scan complete: ${onlineCount} of ${addresses.length} online`;
+    setTimeout(() => {
+      if (activeOps === 0 && !scanning) {
+        banner.classList.remove('show');
+        fill.style.width = '0%';
+        text.textContent = 'Ready';
+      }
+    }, 2500);
+    document.getElementById('btn-scan-all').disabled = false;
+    scanning = false;
+  }
+
+  // ---------- Event Wiring ----------
+  document.querySelectorAll('#main-nav button').forEach(btn => {
+    btn.onclick = () => syncUrl({ tab: btn.dataset.tab });
+  });
+
+  document.getElementById('btn-close-drawer').onclick = () => {
+    sceneDrafts.clear();
+    syncUrl({ device: null, scene: null, open: [] });
+  };
+  document.getElementById('btn-scan-all').onclick = scanAllOnline;
+
+  document.getElementById('btn-link-mode').onclick = async (e) => {
+    try {
+      await withBusy(e.currentTarget, 'Starting...', 'Putting PLM into Linking Mode...', async () => {
+        const res = await apiFetch(`${API}/plm/linking/start`, {
+          method: 'POST',
+          body: JSON.stringify({ mode: 0x03, group: 1 })
+        });
+        linking = res.linking || { active: true };
+        renderHeader();
+        toast('PLM is in Linking Mode (10 min) — hold Set button on each device');
+      });
+    } catch (err) { toast(`Failed to start linking: ${err.message}`); }
+  };
+
+  document.getElementById('btn-cancel-linking').onclick = async (e) => {
+    try {
+      await withBusy(e.currentTarget, 'Exiting...', 'Exiting PLM Linking Mode...', async () => {
+        const res = await apiFetch(`${API}/plm/linking/cancel`, { method: 'POST' });
+        linking = res.linking || { active: false };
+        renderHeader();
+        toast(res.syncedCount > 0
+          ? `Exited Linking Mode — syncing ${res.syncedCount} linked device(s)...`
+          : 'Exited PLM Linking Mode');
+      });
+    } catch (err) { toast(`Exit failed: ${err.message}`); }
+  };
+
+  // Area Map Drag & Drop from Sidebar + Tap-to-Place for Mobile/Touch
+  const stage = document.getElementById('map-stage');
+  document.getElementById('btn-cancel-place').onclick = () => setPlacingDevice(null);
+  stage.addEventListener('click', async (e) => {
+    if (!placingAddress) return;
+    if (e.target.closest('.map-pin')) return;
+    const area = getActiveArea();
+    if (!area) return;
+    const rect = stage.getBoundingClientRect();
+    const x = Number(Math.max(3, Math.min(97, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2));
+    const y = Number(Math.max(3, Math.min(97, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2));
+    const addr = placingAddress;
+    setPlacingDevice(null);
+    await apiFetch(`${API}/devices/${encodeURIComponent(addr)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ areaId: area.id, x, y })
+    });
+    toast(`Placed ${state.devices[addr]?.name || addr} on ${area.name}`);
+  });
+  stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('drag-over'); });
+  stage.addEventListener('dragleave', () => stage.classList.remove('drag-over'));
+  stage.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    stage.classList.remove('drag-over');
+    const addr = e.dataTransfer.getData('text/plain');
+    const area = getActiveArea();
+    if (!addr || !area) return;
+    const rect = stage.getBoundingClientRect();
+    const x = Number(Math.max(3, Math.min(97, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2));
+    const y = Number(Math.max(3, Math.min(97, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2));
+    await apiFetch(`${API}/devices/${encodeURIComponent(addr)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ areaId: area.id, x, y })
+    });
+    toast(`Placed ${state.devices[addr]?.name || addr} on ${area.name}`);
+  });
+
+  // Area plan image upload
+  document.getElementById('btn-upload-map').onclick = () => document.getElementById('area-file-input').click();
+  document.getElementById('area-file-input').onchange = (e) => {
+    const file = e.target.files?.[0];
+    const area = getActiveArea();
+    if (!file || !area) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        await apiFetch(`${API}/areas/${encodeURIComponent(area.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ imageDataUrl: reader.result })
+        });
+        toast(`Uploaded area plan for ${area.name}`);
+        await loadState();
+      } catch (err) { toast(`Upload failed: ${err.message}`); }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  document.getElementById('btn-add-area').onclick = async () => {
+    const name = prompt('Area name (e.g., Main, Upstairs, Basement, Outdoor):');
+    if (!name || !name.trim()) return;
+    const area = await apiFetch(`${API}/areas`, {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim() })
+    });
+    await loadState();
+    syncUrl({ area: area.id });
+  };
+
+  document.getElementById('btn-delete-area').onclick = async () => {
+    const area = getActiveArea();
+    if (!area || !confirm(`Delete "${area.name}"? Devices on it will move back to Unplaced.`)) return;
+    try {
+      await apiFetch(`${API}/areas/${encodeURIComponent(area.id)}`, { method: 'DELETE' });
+      await loadState();
+      syncUrl({ area: state.areas[0]?.id || null });
+    } catch (err) { toast(err.message); }
+  };
+
+  // Devices filter inputs
+  document.getElementById('dev-search').oninput = (e) => syncUrl({ search: e.target.value }, true);
+  document.getElementById('dev-status-filter').onchange = (e) => syncUrl({ status: e.target.value }, true);
+  document.getElementById('dev-area-filter').onchange = (e) => syncUrl({ areaFilter: e.target.value }, true);
+  document.getElementById('dev-room-filter').onchange = (e) => syncUrl({ roomFilter: e.target.value }, true);
+  document.getElementById('dev-role-filter').onchange = (e) => syncUrl({ roleFilter: e.target.value }, true);
+
+  // Scenes filter inputs
+  document.getElementById('scene-search').oninput = (e) => syncUrl({ sceneSearch: e.target.value }, true);
+  document.getElementById('scene-area-filter').onchange = (e) => syncUrl({ sceneAreaFilter: e.target.value }, true);
+  document.getElementById('scene-room-filter').onchange = (e) => syncUrl({ sceneRoomFilter: e.target.value }, true);
+  document.getElementById('scene-show-hidden').onchange = (e) => syncUrl({ showHiddenScenes: e.target.checked }, true);
+
+  // PLM actions
+  document.getElementById('btn-plm-sync').onclick = async (e) => {
+    try {
+      await withBusy(e.currentTarget, 'Syncing PLM...', 'Reading PLM link database from EEPROM...', async () => {
+        await apiFetch(`${API}/plm/sync`, { method: 'POST' });
+        toast('PLM links synced');
+        await loadState();
+      });
+    } catch (err) { toast(`PLM sync failed: ${err.message}`); }
+  };
+
+  document.getElementById('btn-plm-dedupe').onclick = async (e) => {
+    try {
+      await withBusy(e.currentTarget, 'Cleaning...', 'Deleting duplicate link records from PLM EEPROM...', async () => {
+        const r = await apiFetch(`${API}/plm/dedupe`, { method: 'POST' });
+        toast(`Removed ${r.removed} duplicate link(s)`);
+        await loadState();
+      });
+    } catch (err) { toast(`Dedupe failed: ${err.message}`); }
+  };
+
+  // Backup Export & Restore / PLM Migration
+  let pendingBackup = null;
+  document.getElementById('btn-backup-export').onclick = () => {
+    window.location.href = `${API}/backup/export`;
+  };
+  document.getElementById('btn-backup-import').onclick = () => {
+    pendingBackup = null;
+    document.getElementById('restore-file-input').value = '';
+    document.getElementById('restore-preview').style.display = 'none';
+    document.getElementById('restore-options').style.display = 'none';
+    document.getElementById('restore-result').style.display = 'none';
+    document.getElementById('restore-error').style.display = 'none';
+    document.getElementById('btn-run-restore').disabled = true;
+    document.getElementById('restore-modal').classList.add('open');
+  };
+  document.getElementById('btn-cancel-restore').onclick = () => document.getElementById('restore-modal').classList.remove('open');
+
+  document.getElementById('restore-file-input').onchange = (e) => {
+    const file = e.target.files?.[0];
+    const errEl = document.getElementById('restore-error');
+    errEl.style.display = 'none';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!parsed || typeof parsed !== 'object') throw new Error('Invalid JSON');
+        pendingBackup = parsed;
+        const srcPlm = parsed.sourcePlm?.address || 'Unknown';
+        const curPlm = state.plm?.address || 'Unknown';
+        const devCount = Object.keys(parsed.devices || {}).length;
+        const sceneCount = Object.keys(parsed.scenes || {}).length;
+        const linkCount = (parsed.plmLinks || []).length;
+
+        document.getElementById('restore-summary').innerHTML =
+          `<strong>Backup loaded:</strong> ${devCount} devices · ${sceneCount} scenes · ${linkCount} PLM links<br>` +
+          `Source PLM: <code>${esc(srcPlm)}</code> → Active PLM: <code>${esc(curPlm)}</code>`;
+
+        const diffEl = document.getElementById('restore-plm-diff');
+        if (srcPlm !== 'Unknown' && curPlm !== 'Unknown' && srcPlm.toUpperCase() !== curPlm.toUpperCase()) {
+          diffEl.textContent = `New PLM detected (${srcPlm} → ${curPlm}): device EEPROM migration will replace old PLM links with the new PLM ID.`;
+          document.getElementById('opt-migrate-devices').checked = true;
+        } else {
+          diffEl.textContent = '';
+        }
+        document.getElementById('opt-old-plm').value = srcPlm !== 'Unknown' ? srcPlm : '';
+        document.getElementById('restore-preview').style.display = 'flex';
+        document.getElementById('restore-options').style.display = 'flex';
+        document.getElementById('btn-run-restore').disabled = false;
+      } catch (err) {
+        pendingBackup = null;
+        errEl.textContent = `Could not parse backup file: ${err.message}`;
+        errEl.style.display = 'block';
+        document.getElementById('btn-run-restore').disabled = true;
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  document.getElementById('btn-run-restore').onclick = async (e) => {
+    if (!pendingBackup) return;
+    const errEl = document.getElementById('restore-error');
+    const resEl = document.getElementById('restore-result');
+    errEl.style.display = 'none';
+    resEl.style.display = 'none';
+
+    const restorePlmLinks = document.getElementById('opt-restore-plm').checked;
+    const migrateDevices = document.getElementById('opt-migrate-devices').checked;
+    const oldPlmAddress = document.getElementById('opt-old-plm').value.trim();
+
+    if ((restorePlmLinks || migrateDevices) && !confirm('Proceed with writing restored links to hardware EEPROMs?')) return;
+
+    try {
+      await withBusy(e.currentTarget, 'Restoring...', 'Restoring backup & migrating PLM/device EEPROMs...', async () => {
+        const r = await apiFetch(`${API}/backup/import`, {
+          method: 'POST',
+          body: JSON.stringify({ backup: pendingBackup, restorePlmLinks, migrateDevices, oldPlmAddress })
+        });
+        resEl.innerHTML =
+          `<strong>Restore complete</strong><br>` +
+          `Metadata restored: ${r.metadataRestored.devices} devices, ${r.metadataRestored.scenes} scenes, ${r.metadataRestored.areas} areas<br>` +
+          `PLM links written: ${r.plmLinksWritten}` +
+          (r.plmLinkErrors?.length ? `<br><span style="color:#c62828;">PLM errors: ${esc(r.plmLinkErrors.join('; '))}</span>` : '') +
+          `<br>Devices migrated: ${r.devicesMigrated?.length || 0}` +
+          (r.devicesFailed?.length
+            ? `<br><span style="color:#c62828;">Unreachable/failed (${r.devicesFailed.length}): ${r.devicesFailed.map(f => `${esc(f.address)} (${esc(f.error)})`).join(', ')}</span>`
+            : '');
+        resEl.style.display = 'block';
+        toast('Backup restore finished');
+        await loadState();
+      });
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+    }
+  };
+
+  // Scene Toolbar wiring
+  document.getElementById('btn-create-scene').onclick = () => openSceneTab({ isNew: true, group: nextSceneGroup, name: '', members: [] });
+  document.getElementById('btn-discover-scenes').onclick = async (e) => {
+    await withBusy(e.currentTarget, 'Scanning...', 'Scanning cached device EEPROMs for scenes...', async () => {
+      await fetchDiscoveredScenes();
+      renderScenes();
+      toast(`Found ${discoveredScenes.length} adoptable scene(s)`);
+    });
+  };
+
+  // Add Device modal
+  const addModal = document.getElementById('add-modal');
+  document.getElementById('btn-add-device').onclick = () => {
+    refreshOrgDatalists();
+    document.getElementById('add-error').style.display = 'none';
+    addModal.classList.add('open');
+    document.getElementById('add-addr').focus();
+  };
+  document.getElementById('btn-cancel-add').onclick = () => addModal.classList.remove('open');
+  document.getElementById('btn-confirm-add').onclick = async () => {
+    const btn = document.getElementById('btn-confirm-add');
+    const errEl = document.getElementById('add-error');
+    errEl.style.display = 'none';
+    btn.disabled = true;
+    btn.textContent = 'Linking...';
+    try {
+      const res = await apiFetch(`${API}/devices/add`, {
+        method: 'POST',
+        body: JSON.stringify({
+          address: document.getElementById('add-addr').value,
+          name: document.getElementById('add-name').value,
+          areaName: document.getElementById('add-area').value,
+          room: document.getElementById('add-room').value
+        })
+      });
+      addModal.classList.remove('open');
+      document.getElementById('add-addr').value = '';
+      document.getElementById('add-name').value = '';
+      toast(`Device ${res.device.name} ${res.action}`);
+      await loadState();
+      syncUrl({ device: res.device.address });
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Link & Save';
+    }
+  };
+
+  // ---------- Boot ----------
+  route = parseRouteFromHash();
+  loadState().then(connectSSE);
+})();
+</script>
+</body>
+</html>

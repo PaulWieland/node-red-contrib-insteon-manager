@@ -1,6 +1,6 @@
 /* External Types */
 import { Node } from 'node-red';
-import PLM, { InsteonDevice } from 'insteon-plm';
+import PLM, { InsteonDevice } from '../plm/main';
 import { Byte } from 'insteon-packet-parser';
 
 //#region Config Nodes
@@ -22,6 +22,7 @@ interface InsteonDeviceConfigNode extends Node {
 
 interface InsteonSceneConfigNode extends Node {
 	scene?: number;
+	allowDiscreteBrightness?: boolean;
 	PLMConfigNode?: InsteonModemConfigNode;
 }
 
@@ -35,12 +36,14 @@ interface ModemNode extends Node {
 
 interface DeviceSubscribeNode extends Node {
 	deviceConfigNode?: InsteonDeviceConfigNode;
+	deviceAddress?: string;
 	selectedEvents: string[];
 	subtype: string;
 }
 
 interface DeviceCommandNode extends Node {
 	deviceConfigNode?: InsteonDeviceConfigNode;
+	deviceAddress?: string;
 	command: string;
 	onLevel: Byte;
 	onRamp: Byte;
@@ -52,6 +55,7 @@ interface SceneSubscribeNode extends Node {
 
 interface SceneCommandNode extends Node {
 	sceneConfigNode?: InsteonSceneConfigNode;
+	sceneGroup?: number;
 }
 
 //#endregion

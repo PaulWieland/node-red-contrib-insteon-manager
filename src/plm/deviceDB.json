@@ -1,0 +1,2327 @@
+{
+    "version": "2.9.87",
+    "categories": {
+        "0xFF": "Reserved",
+        "0x00": "Generalized Controllers",
+        "0x01": "Dimmable Lighting Control",
+        "0x02": "Switched Lighting Control",
+        "0x03": "Network Bridges",
+        "0x04": "Irrigation Control",
+        "0x05": "Climate Control",
+        "0x06": "Pool and Spa Control",
+        "0x07": "Sensors and Actuators",
+        "0x08": "Home Entertainment",
+        "0x09": "Energy Management",
+        "0x0A": "Built-in Appliance Control",
+        "0x0B": "Plumbing",
+        "0x0C": "Communication",
+        "0x0D": "Computer Control",
+        "0x0E": "Window Coverings",
+        "0x0F": "Access Control",
+        "0x10": "Security, Health, Safety",
+        "0x11": "Surveillance",
+        "0x12": "Automotive",
+        "0x13": "Pet Care",
+        "0x14": "Toys",
+        "0x15": "Timekeeping",
+        "0x16": "Holiday"
+    },
+    "devices": [
+        {
+            "name": "Unrecognized INSTEON Device",
+            "description": "Unrecognized INSTEON Device",
+            "cat": "0xFF",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Unknown Device",
+            "description": "Unrecognized INSTEON Device",
+            "cat": "0xFF",
+            "subcat": "0x01",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "ControLinc",
+            "description": "ControLinc [2430]",
+            "cat": "0x00",
+            "subcat": "0x04",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "ControLinc",
+            "description": "ControLinc [2430]",
+            "cat": "0x00",
+            "subcat": "0x04",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "RemoteLinc",
+            "description": "RemoteLinc [2440]",
+            "cat": "0x00",
+            "subcat": "0x05",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 4 Scene",
+            "description": "Mini Remote - 4 Scene [2444A2WH4]",
+            "cat": "0x00",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 4 Scene",
+            "description": "Mini Remote - 4 Scene [2444A2WH4]",
+            "cat": "0x00",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - Switch",
+            "description": "Mini Remote - Switch [2444A3]",
+            "cat": "0x00",
+            "subcat": "0x11",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - Switch",
+            "description": "Mini Remote - Switch [2444A3]",
+            "cat": "0x00",
+            "subcat": "0x11",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 8 Scene",
+            "description": "Mini Remote - 8 Scene [2444A2WH8]",
+            "cat": "0x00",
+            "subcat": "0x12",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 8 Scene",
+            "description": "Mini Remote - 8 Scene [2444A2WH8]",
+            "cat": "0x00",
+            "subcat": "0x12",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 4 Scene",
+            "description": "Mini Remote - 4 Scene [2342-432]",
+            "cat": "0x00",
+            "subcat": "0x14",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - Switch",
+            "description": "Mini Remote - Switch [2342-442]",
+            "cat": "0x00",
+            "subcat": "0x15",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 8 Scene",
+            "description": "Mini Remote - 8 Scene [2342-422]",
+            "cat": "0x00",
+            "subcat": "0x16",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 4 Scene",
+            "description": "Mini Remote - 4 Scene [2342-532]",
+            "cat": "0x00",
+            "subcat": "0x17",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 8 Scene",
+            "description": "Mini Remote - 8 Scene [2342-522]",
+            "cat": "0x00",
+            "subcat": "0x18",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - Switch",
+            "description": "Mini Remote - Switch [2342-542]",
+            "cat": "0x00",
+            "subcat": "0x19",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 4 Scene",
+            "description": "Mini Remote - 4 Scene [2342-222]",
+            "cat": "0x00",
+            "subcat": "0x1A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - 8 Scene",
+            "description": "Mini Remote - 8 Scene [2342-232]",
+            "cat": "0x00",
+            "subcat": "0x1B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Mini Remote - Switch",
+            "description": "Mini Remote - Switch [2342-242]",
+            "cat": "0x00",
+            "subcat": "0x1C",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "ICON Tabletop Controller",
+            "description": "ICON Tabletop Controller [2830]",
+            "cat": "0x00",
+            "subcat": "0x06",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "EZBridge/EZServer",
+            "description": "EZBridge/EZServer",
+            "cat": "0x00",
+            "subcat": "0x08",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SignaLinc",
+            "description": "SignaLinc RF Signal Enhancer [2442]",
+            "cat": "0x00",
+            "subcat": "0x09",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Poolux LCD Controller",
+            "description": "Poolux LCD Controller",
+            "cat": "0x00",
+            "subcat": "0x0A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Range Extender",
+            "description": "Range Extender (Wireless Phase Coupler) [2443]",
+            "cat": "0x00",
+            "subcat": "0x0B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Range Extender",
+            "description": "Range Extender [2992-222]",
+            "cat": "0x00",
+            "subcat": "0x1D",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "IES Color Touchscreen",
+            "description": "IES Color Touchscreen",
+            "cat": "0x00",
+            "subcat": "0x0C",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2456D3]",
+            "cat": "0x01",
+            "subcat": "0x00",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2456D3]",
+            "cat": "0x01",
+            "subcat": "0x00",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2456D3]",
+            "cat": "0x01",
+            "subcat": "0x00",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2476D]",
+            "cat": "0x01",
+            "subcat": "0x01",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2476D]",
+            "cat": "0x01",
+            "subcat": "0x01",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2476D]",
+            "cat": "0x01",
+            "subcat": "0x19",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2476D]",
+            "cat": "0x01",
+            "subcat": "0x19",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2476D]",
+            "cat": "0x01",
+            "subcat": "0x30",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2476D]",
+            "cat": "0x01",
+            "subcat": "0x30",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Dimmer",
+            "description": "In-LineLinc Dimmer [2475D]",
+            "cat": "0x01",
+            "subcat": "0x02",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Dimmer",
+            "description": "In-LineLinc Dimmer [2475D]",
+            "cat": "0x01",
+            "subcat": "0x02",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Dimmer",
+            "description": "In-LineLinc Dimmer [2475D]",
+            "cat": "0x01",
+            "subcat": "0x1A",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Dimmer",
+            "description": "In-LineLinc Dimmer [2475D]",
+            "cat": "0x01",
+            "subcat": "0x1A",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "In-Line Dimmer",
+            "description": "In-Line Dimmer [4712]",
+            "cat": "0x01",
+            "subcat": "0x2C",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ICON Dimmer Switch",
+            "description": "ICON Dimmer Switch [2876D]",
+            "cat": "0x01",
+            "subcat": "0x03",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer (High Wattage) [2476DH]",
+            "cat": "0x01",
+            "subcat": "0x04",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer (High Wattage) [2476DH]",
+            "cat": "0x01",
+            "subcat": "0x04",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer (High Wattage) [2476DH]",
+            "cat": "0x01",
+            "subcat": "0x1D",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2477D]",
+            "cat": "0x01",
+            "subcat": "0x20",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2477D]",
+            "cat": "0x01",
+            "subcat": "0x20",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc 2-Wire Dimmer",
+            "description": "SwitchLinc 2-Wire Dimmer (RF) [2474DWH]",
+            "cat": "0x01",
+            "subcat": "0x24",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "INSTEON Ballast Dimmer",
+            "description": "INSTEON Ballast Dimmer [2475DA2]",
+            "cat": "0x01",
+            "subcat": "0x25",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2477DH]",
+            "cat": "0x01",
+            "subcat": "0x2D",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2477DH]",
+            "cat": "0x01",
+            "subcat": "0x2D",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Wall Dimmer - 1000W",
+            "description": "Wall Dimmer - 1000W [4711]",
+            "cat": "0x01",
+            "subcat": "0x2B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Wall Dimmer",
+            "description": "Wall Dimmer [4701]",
+            "cat": "0x01",
+            "subcat": "0x27",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Keypad Countdown Timer",
+            "description": "Keypad Countdown Timer with Dimmer [2484DWH8]",
+            "cat": "0x01",
+            "subcat": "0x05",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Schedule Timer with Dimmer",
+            "description": "KeypadLinc Schedule Timer with Dimmer [2484DST6]",
+            "cat": "0x01",
+            "subcat": "0x2F",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc",
+            "description": "LampLinc [2456D2]",
+            "cat": "0x01",
+            "subcat": "0x06",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc",
+            "description": "LampLinc [2456D2]",
+            "cat": "0x01",
+            "subcat": "0x06",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ICON LampLinc",
+            "description": "ICON LampLinc [2856D2]",
+            "cat": "0x01",
+            "subcat": "0x07",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH6]",
+            "cat": "0x01",
+            "subcat": "0x09",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH6]",
+            "cat": "0x01",
+            "subcat": "0x09",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH6]",
+            "cat": "0x01",
+            "subcat": "0x09",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH6]",
+            "cat": "0x01",
+            "subcat": "0x1B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH6]",
+            "cat": "0x01",
+            "subcat": "0x1B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Keypad Dimmer",
+            "description": "Keypad Dimmer[2334-222]",
+            "cat": "0x01",
+            "subcat": "0x41",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Keypad Dimmer",
+            "description": "Keypad Dimmer[2334-232]",
+            "cat": "0x01",
+            "subcat": "0x42",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Keypad with Dimmer",
+            "description": "Keypad with Dimmer[2334-232]",
+            "cat": "0x01",
+            "subcat": "0x42",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Wall Keypad Dimmer",
+            "description": "Wall Keypad Dimmer [4703]",
+            "cat": "0x01",
+            "subcat": "0x29",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH8]",
+            "cat": "0x01",
+            "subcat": "0x1C",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH8]",
+            "cat": "0x01",
+            "subcat": "0x1C",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ICON LampLinc",
+            "description": "ICON LampLinc [2856D2B]",
+            "cat": "0x01",
+            "subcat": "0x07",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ICON In-Wall Controller",
+            "description": "ICON In-Wall Controller",
+            "cat": "0x01",
+            "subcat": "0x0A",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH6]",
+            "cat": "0x01",
+            "subcat": "0x1B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Dimmer",
+            "description": "KeypadLinc Dimmer[2486DWH8]",
+            "cat": "0x01",
+            "subcat": "0x0C",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SocketLinc",
+            "description": "SocketLinc [2454D]",
+            "cat": "0x01",
+            "subcat": "0x0D",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2457D2]",
+            "cat": "0x01",
+            "subcat": "0x0E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2457D2]",
+            "cat": "0x01",
+            "subcat": "0x0E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Plug-in Dimmer",
+            "description": "Plug-in Dimmer [4705]",
+            "cat": "0x01",
+            "subcat": "0x2A",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2457D2X]",
+            "cat": "0x01",
+            "subcat": "0x22",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LampLinc Dimmer",
+            "description": "LampLinc Dimmer [2457D2X]",
+            "cat": "0x01",
+            "subcat": "0x22",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ToggleLinc Dimmer",
+            "description": "ToggleLinc Dimmer [2466DW]",
+            "cat": "0x01",
+            "subcat": "0x17",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ToggleLinc Dimmer",
+            "description": "ToggleLinc Dimmer [2466DW]",
+            "cat": "0x01",
+            "subcat": "0x17",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ToggleLinc Dimmer",
+            "description": "ToggleLinc Dimmer [2466DW]",
+            "cat": "0x01",
+            "subcat": "0x1F",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ToggleLinc Dimmer",
+            "description": "ToggleLinc Dimmer [2466DW]",
+            "cat": "0x01",
+            "subcat": "0x1F",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ICON Dimmer Switch",
+            "description": "ICON Dimmer Switch [2876D]",
+            "cat": "0x01",
+            "subcat": "0x1E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "ICON SwitchLinc Dimmer In-line Companion",
+            "description": "ICON SwitchLinc Dimmer In-line Companion [2474D]",
+            "cat": "0x01",
+            "subcat": "0x18",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "OutletLinc Dimmer",
+            "description": "OutletLinc Dimmer [2472DWH]",
+            "cat": "0x01",
+            "subcat": "0x21",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "OutletLinc Dimmer",
+            "description": "OutletLinc Dimmer [2472DWH]",
+            "cat": "0x01",
+            "subcat": "0x21",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "FanLinc",
+            "description": "FanLinc [2475F]",
+            "cat": "0x01",
+            "subcat": "0x2E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "FanLinc",
+            "description": "FanLinc [2475F]",
+            "cat": "0x01",
+            "subcat": "0x2E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer (Dual-Band) [2478D]",
+            "cat": "0x01",
+            "subcat": "0x31",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Dimmer",
+            "description": "SwitchLinc Dimmer [2478D]",
+            "cat": "0x01",
+            "subcat": "0x31",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Dimmer",
+            "description": "In-LineLinc Dimmer [2475DA1]",
+            "cat": "0x01",
+            "subcat": "0x32",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Dimmer Module",
+            "description": "Dimmer Module [2632-422]",
+            "cat": "0x01",
+            "subcat": "0x0B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Dimmer Module",
+            "description": "Dimmer Module [2632-432]",
+            "cat": "0x01",
+            "subcat": "0x0F",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Dimmer Module",
+            "description": "Dimmer Module [2632-442]",
+            "cat": "0x01",
+            "subcat": "0x11",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Dimmer Module",
+            "description": "Dimmer Module [2632-522]",
+            "cat": "0x01",
+            "subcat": "0x12",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Micro Dimmer",
+            "description": "Micro Dimmer [2442-222]",
+            "cat": "0x01",
+            "subcat": "0x35",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Micro Dimmer",
+            "description": "Micro Dimmer [2442-422]",
+            "cat": "0x01",
+            "subcat": "0x38",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Micro Dimmer",
+            "description": "Micro Dimmer [2442-522]",
+            "cat": "0x01",
+            "subcat": "0x39",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "DIN Rail Dimmer",
+            "description": "DIN Rail Dimmer [2452-222]",
+            "cat": "0x01",
+            "subcat": "0x34",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "DIN Rail Dimmer",
+            "description": "DIN Rail Dimmer [2252-222]",
+            "cat": "0x01",
+            "subcat": "0x34",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "DIN Rail Dimmer",
+            "description": "DIN Rail Dimmer [2452-422]",
+            "cat": "0x01",
+            "subcat": "0x36",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "DIN Rail Dimmer",
+            "description": "DIN Rail Dimmer [2452-522]",
+            "cat": "0x01",
+            "subcat": "0x37",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED Bulb",
+            "description": "LED Bulb [2672-222]",
+            "cat": "0x01",
+            "subcat": "0x3A",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED Bulb",
+            "description": "LED Bulb [2672-422]",
+            "cat": "0x01",
+            "subcat": "0x3B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED Bulb",
+            "description": "LED Bulb [2672-522]",
+            "cat": "0x01",
+            "subcat": "0x3C",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED PAR38 Bulb",
+            "description": "LED PAR38 Bulb [2674-222]",
+            "cat": "0x01",
+            "subcat": "0x49",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED PAR38 Bulb",
+            "description": "Light PAR38 Switch [2674-422]",
+            "cat": "0x01",
+            "subcat": "0x4A",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED PAR38 Bulb",
+            "description": "LED PAR38 Bulb [2672-522]",
+            "cat": "0x01",
+            "subcat": "0x4B",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED Bulb",
+            "description": "LED Bulb [2672-522]",
+            "cat": "0x01",
+            "subcat": "0x4C",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED Bulb",
+            "description": "LED Bulb [2672-522]",
+            "cat": "0x01",
+            "subcat": "0x4D",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED PAR38 Bulb",
+            "description": "Light PAR38 Switch [2674-422]",
+            "cat": "0x01",
+            "subcat": "0x4E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "LED PAR38 Bulb",
+            "description": "LED PAR38 Bulb [2672-522]",
+            "cat": "0x01",
+            "subcat": "0x4F",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Ballast Dimmer",
+            "description": "Ballast Dimmer (Dual-Band) [2446-422]",
+            "cat": "0x01",
+            "subcat": "0x3D",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Ballast Dimmer",
+            "description": "Ballast Dimmer (Dual-Band) [2446-522]",
+            "cat": "0x01",
+            "subcat": "0x3E",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Fixture Dimmer",
+            "description": "Fixture Dimmer (Dual-Band) [2447-422]",
+            "cat": "0x01",
+            "subcat": "0x3F",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Fixture Dimmer",
+            "description": "Fixture Dimmer (Dual-Band) [2447-522]",
+            "cat": "0x01",
+            "subcat": "0x40",
+            "class": "DimmableLightingDevice"
+        },
+        {
+            "name": "Outdoor ApplianceLinc",
+            "description": "Outdoor ApplianceLinc [2456S3E]",
+            "cat": "0x02",
+            "subcat": "0x06",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Outdoor ApplianceLinc",
+            "description": "Outdoor ApplianceLinc [2456S3E]",
+            "cat": "0x02",
+            "subcat": "0x06",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Outdoor Module",
+            "description": "On/Off Outdoor Module [2634-222]",
+            "cat": "0x02",
+            "subcat": "0x38",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Outlet",
+            "description": "On/Off Outlet [2663-222]",
+            "cat": "0x02",
+            "subcat": "0x39",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "TimerLinc",
+            "description": "TimerLinc [2456S3T]",
+            "cat": "0x02",
+            "subcat": "0x07",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "OutletLinc Relay",
+            "description": "OutletLinc Relay [2473SWH]",
+            "cat": "0x02",
+            "subcat": "0x08",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "OutletLinc Relay",
+            "description": "OutletLinc Relay [2473SWH]",
+            "cat": "0x02",
+            "subcat": "0x08",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Outlet Switch",
+            "description": "Outlet Switch [4707]",
+            "cat": "0x02",
+            "subcat": "0x21",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ApplianceLinc",
+            "description": "ApplianceLinc (3-Pin) [2456S3]",
+            "cat": "0x02",
+            "subcat": "0x09",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ApplianceLinc",
+            "description": "ApplianceLinc (3-Pin) [2456S3]",
+            "cat": "0x02",
+            "subcat": "0x09",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ApplianceLinc",
+            "description": "ApplianceLinc (3-Pin) [2456S3]",
+            "cat": "0x02",
+            "subcat": "0x09",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay",
+            "description": "SwitchLinc Relay [2476S]",
+            "cat": "0x02",
+            "subcat": "0x0A",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay",
+            "description": "SwitchLinc Relay [2476S]",
+            "cat": "0x02",
+            "subcat": "0x0A",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay with Sense",
+            "description": "SwitchLinc Relay with Sense [2476S]",
+            "cat": "0x02",
+            "subcat": "0x15",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay with Sense",
+            "description": "SwitchLinc Relay with Sense [2476S]",
+            "cat": "0x02",
+            "subcat": "0x15",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc 220V Relay",
+            "description": "SwitchLinc 220V Relay [2494S220]",
+            "cat": "0x02",
+            "subcat": "0x18",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc 220V Relay",
+            "description": "SwitchLinc 220V Relay [2494S220]",
+            "cat": "0x02",
+            "subcat": "0x19",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay",
+            "description": "SwitchLinc Relay [2476S]",
+            "cat": "0x02",
+            "subcat": "0x1C",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay",
+            "description": "SwitchLinc Relay [2476S]",
+            "cat": "0x02",
+            "subcat": "0x1C",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Wall Switch",
+            "description": "Wall Switch [4702]",
+            "cat": "0x02",
+            "subcat": "0x23",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay (Dual-Band)",
+            "description": "SwitchLinc Relay [2477S]",
+            "cat": "0x02",
+            "subcat": "0x2A",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Wall Keypad Switch 277V",
+            "description": "Wall Keypad Switch 277V [4102]",
+            "cat": "0x02",
+            "subcat": "0x24",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Keypad Countdown Timer 8-button",
+            "description": "Keypad Countdown Timer 8-button [2484SWH8]",
+            "cat": "0x02",
+            "subcat": "0x25",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc Schedule Timer On/Off Switch",
+            "description": "KeypadLinc Schedule Timer On/Off Switch [2485SWH6]",
+            "cat": "0x02",
+            "subcat": "0x26",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON On/Off Switch",
+            "description": "ICON On/Off Switch [2876S]",
+            "cat": "0x02",
+            "subcat": "0x0B",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON On/Off Switch",
+            "description": "ICON On/Off Switch [2876S]",
+            "cat": "0x02",
+            "subcat": "0x0B",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON Appliance Module",
+            "description": "ICON Appliance Module [2856S3B]",
+            "cat": "0x02",
+            "subcat": "0x0C",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON Appliance Module",
+            "description": "ICON Appliance Module [2856S3B]",
+            "cat": "0x02",
+            "subcat": "0x0C",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ToggleLinc On/Off",
+            "description": "ToggleLinc On/Off [2466SW]",
+            "cat": "0x02",
+            "subcat": "0x0D",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ToggleLinc On/Off",
+            "description": "ToggleLinc On/Off [2466SW]",
+            "cat": "0x02",
+            "subcat": "0x0D",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ToggleLinc On/Off",
+            "description": "ToggleLinc On/Off [2466SW]",
+            "cat": "0x02",
+            "subcat": "0x1A",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ToggleLinc On/Off",
+            "description": "ToggleLinc On/Off [2466SW]",
+            "cat": "0x02",
+            "subcat": "0x1A",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay Countdown Timer",
+            "description": "SwitchLinc Relay Countdown Timer [2476ST]",
+            "cat": "0x02",
+            "subcat": "0x0E",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "SwitchLinc Relay Countdown Timer",
+            "description": "SwitchLinc Relay Countdown Timer [2476ST]",
+            "cat": "0x02",
+            "subcat": "0x29",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off[2486SWH6]",
+            "cat": "0x02",
+            "subcat": "0x0F",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off [2486SWH6]",
+            "cat": "0x02",
+            "subcat": "0x0F",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off [2486SWH6]",
+            "cat": "0x02",
+            "subcat": "0x0F",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off [2487S]",
+            "cat": "0x02",
+            "subcat": "0x1E",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off [2487S]",
+            "cat": "0x02",
+            "subcat": "0x1E",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off [2487S-50]",
+            "cat": "0x02",
+            "subcat": "0x2C",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "KeypadLinc On/Off",
+            "description": "KeypadLinc On/Off [2487S]",
+            "cat": "0x02",
+            "subcat": "0x2C",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Wall Keypad Switch",
+            "description": "Wall Keypad Switch [4704]",
+            "cat": "0x02",
+            "subcat": "0x20",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Relay",
+            "description": "In-LineLinc Relay [2475S]",
+            "cat": "0x02",
+            "subcat": "0x10",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Relay",
+            "description": "In-LineLinc Relay [2475S]",
+            "cat": "0x02",
+            "subcat": "0x10",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Relay",
+            "description": "In-LineLinc Relay [2475S]",
+            "cat": "0x02",
+            "subcat": "0x10",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc On/Off",
+            "description": "In-LineLinc On/Off [2475SDB]",
+            "cat": "0x02",
+            "subcat": "0x1F",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc On/Off",
+            "description": "In-LineLinc On/Off [2475SDB]",
+            "cat": "0x02",
+            "subcat": "0x1F",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc On/Off",
+            "description": "In-LineLinc On/Off [2475SDB-50]",
+            "cat": "0x02",
+            "subcat": "0x2B",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc On/Off)",
+            "description": "In-LineLinc On/Off [2475SDB-50]",
+            "cat": "0x02",
+            "subcat": "0x2B",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-Line Switch",
+            "description": "In-Line Switch [4713]",
+            "cat": "0x02",
+            "subcat": "0x22",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "EZSwitch30",
+            "description": "EZSwitch30 (240V, 30A load controller)",
+            "cat": "0x02",
+            "subcat": "0x11",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON In-LineLinc Relay",
+            "description": "ICON In-LineLinc Relay Companion [2474S]",
+            "cat": "0x02",
+            "subcat": "0x12",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Relay with Sense",
+            "description": "In-LineLinc Relay with Sense[2475S2]",
+            "cat": "0x02",
+            "subcat": "0x14",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "In-LineLinc Relay with Sense",
+            "description": "In-LineLinc Relay with Sense[2475S2]",
+            "cat": "0x02",
+            "subcat": "0x14",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON On/Off Switch",
+            "description": "ICON On/Off Switch [2876S]",
+            "cat": "0x02",
+            "subcat": "0x16",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "ICON Appliance Module",
+            "description": "ICON Appliance Module  [2856S3B]",
+            "cat": "0x02",
+            "subcat": "0x17",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Module",
+            "description": "On/Off Module [2633-422]",
+            "cat": "0x02",
+            "subcat": "0x2D",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Module",
+            "description": "On/Off Module [2633-432]",
+            "cat": "0x02",
+            "subcat": "0x30",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Module",
+            "description": "On/Off Module [2633-442]",
+            "cat": "0x02",
+            "subcat": "0x35",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Module",
+            "description": "On/Off Module [2633-522]",
+            "cat": "0x02",
+            "subcat": "0x36",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "On/Off Module",
+            "description": "On/Off Module [2635-222]",
+            "cat": "0x02",
+            "subcat": "0x37",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Micro On/Off",
+            "description": "Micro On/Off [2443-222]",
+            "cat": "0x02",
+            "subcat": "0x2F",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Micro On/Off",
+            "description": "Micro On/Off [2443-422]",
+            "cat": "0x02",
+            "subcat": "0x31",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "Micro On/Off",
+            "description": "Micro On/Off [2443-522]",
+            "cat": "0x02",
+            "subcat": "0x32",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "DIN Rail On/Off",
+            "description": "DIN Rail On/Off [2453-222]",
+            "cat": "0x02",
+            "subcat": "0x2E",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "DIN Rail On/Off",
+            "description": "DIN Rail On/Off [2453-422]",
+            "cat": "0x02",
+            "subcat": "0x33",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "DIN Rail On/Off",
+            "description": "DIN Rail On/Off [2453-522]",
+            "cat": "0x02",
+            "subcat": "0x34",
+            "class": "SwitchedLightingDevice"
+        },
+        {
+            "name": "PowerLinc Serial",
+            "description": "PowerLinc Serial Controller  [2414S]",
+            "cat": "0x03",
+            "subcat": "0x01",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB",
+            "description": "PowerLinc USB Controller [2414U]",
+            "cat": "0x03",
+            "subcat": "0x02",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "ICON PLC Serial",
+            "description": "ICON PLC Serial",
+            "cat": "0x03",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "ICON PLC USB",
+            "description": "ICON PLC USB",
+            "cat": "0x03",
+            "subcat": "0x04",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc Serial Modem",
+            "description": "PowerLinc Serial Modem [2412S]",
+            "cat": "0x03",
+            "subcat": "0x05",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc Serial Modem",
+            "description": "PowerLinc Serial Modem [2412S]",
+            "cat": "0x03",
+            "subcat": "0x05",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "IRLinc Receiver",
+            "description": "IRLinc Receiver [2411R]",
+            "cat": "0x03",
+            "subcat": "0x06",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "IRLinc Receiver",
+            "description": "IRLinc Receiver [2411R]",
+            "cat": "0x03",
+            "subcat": "0x06",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "IRLinc Transmitter",
+            "description": "IRLinc Transmitter [2411T]",
+            "cat": "0x03",
+            "subcat": "0x07",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "IRLinc Transmitter",
+            "description": "IRLinc Transmitter [2411T]",
+            "cat": "0x03",
+            "subcat": "0x07",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem [2412U]",
+            "cat": "0x03",
+            "subcat": "0x0B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem [2412U]",
+            "cat": "0x03",
+            "subcat": "0x0B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SimpleHomeNet EZX10RF",
+            "description": "SimpleHomeNet EZX10RF",
+            "cat": "0x03",
+            "subcat": "0x0D",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "EZX10IR",
+            "description": "EZX10IR",
+            "cat": "0x03",
+            "subcat": "0x0F",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SmartLinc",
+            "description": "SmartLinc [2412N]",
+            "cat": "0x03",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SmartLinc",
+            "description": "SmartLinc [2412N]",
+            "cat": "0x03",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SmartLinc",
+            "description": "SmartLinc [2412N]",
+            "cat": "0x03",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SmartLinc",
+            "description": "SmartLinc [2412N]",
+            "cat": "0x03",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "SmartLinc",
+            "description": "SmartLinc[2412N]",
+            "cat": "0x03",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub, US [2242-222]",
+            "cat": "0x03",
+            "subcat": "0x2B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub, EU [2242-422]",
+            "cat": "0x03",
+            "subcat": "0x2E",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub, UK [2242-442]",
+            "cat": "0x03",
+            "subcat": "0x30",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2242-522]",
+            "cat": "0x03",
+            "subcat": "0x2F",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2242-232]",
+            "cat": "0x03",
+            "subcat": "0x31",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2242-222]",
+            "cat": "0x03",
+            "subcat": "0x32",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2245-555]",
+            "cat": "0x03",
+            "subcat": "0x33",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2245-442]",
+            "cat": "0x03",
+            "subcat": "0x34",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2245-422]",
+            "cat": "0x03",
+            "subcat": "0x35",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub [2245-522]",
+            "cat": "0x03",
+            "subcat": "0x36",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Hub",
+            "description": "Hub",
+            "cat": "0x03",
+            "subcat": "0x37",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Central Controller",
+            "description": "Central Controller [2243-222]",
+            "cat": "0x03",
+            "subcat": "0x18",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Central Controller",
+            "description": "Central Controller [2243-422]",
+            "cat": "0x03",
+            "subcat": "0x2C",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Central Controller",
+            "description": "Central Controller [2243-442]",
+            "cat": "0x03",
+            "subcat": "0x2C",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Central Controller",
+            "description": "Central Controller [2243-522]",
+            "cat": "0x03",
+            "subcat": "0x2D",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc Serial Modem",
+            "description": "PowerLinc Serial Modem [2413S]",
+            "cat": "0x03",
+            "subcat": "0x11",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc Serial Modem",
+            "description": "PowerLinc Serial Modem [2413S]",
+            "cat": "0x03",
+            "subcat": "0x11",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem[2412UH]",
+            "cat": "0x03",
+            "subcat": "0x13",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc Serial Modem",
+            "description": "PowerLinc Serial[2412SH]",
+            "cat": "0x03",
+            "subcat": "0x14",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem [2413U]",
+            "cat": "0x03",
+            "subcat": "0x15",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem [2413U]",
+            "cat": "0x03",
+            "subcat": "0x15",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc Serial Modem",
+            "description": "PowerLinc Serial Modem [2413SH]",
+            "cat": "0x03",
+            "subcat": "0x19",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem [2413UH]",
+            "cat": "0x03",
+            "subcat": "0x1A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "PowerLinc USB Modem",
+            "description": "PowerLinc USB Modem [2413UH]",
+            "cat": "0x03",
+            "subcat": "0x1A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "iGateway",
+            "description": "iGateway [2423A4]",
+            "cat": "0x03",
+            "subcat": "0x1B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "USB Adapter",
+            "description": "USB Adapter [2448A7]",
+            "cat": "0x03",
+            "subcat": "0x1F",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "USB Adapter",
+            "description": "USB Adapter [2448A7]",
+            "cat": "0x03",
+            "subcat": "0x20",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "USB Adapter",
+            "description": "USB Adapter [2448A7H]",
+            "cat": "0x03",
+            "subcat": "0x21",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "USB Adapter",
+            "description": "USB Adapter [2448A7H]",
+            "cat": "0x03",
+            "subcat": "0x23",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Central Controller Interface",
+            "description": "Central Controller Interface [4706A]",
+            "cat": "0x03",
+            "subcat": "0x22",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "TouchLinc",
+            "description": "TouchLinc [2448A7T]",
+            "cat": "0x03",
+            "subcat": "0x24",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "TouchLinc",
+            "description": "TouchLinc [2448A7T]",
+            "cat": "0x03",
+            "subcat": "0x24",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "TouchLinc",
+            "description": "TouchLinc [2448A7T]",
+            "cat": "0x03",
+            "subcat": "0x27",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "TouchLinc",
+            "description": "TouchLinc [2448A7T]",
+            "cat": "0x03",
+            "subcat": "0x27",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Compacta EZRain Sprinkler Controller",
+            "description": "Compacta EZRain Sprinkler Controller [31270]",
+            "cat": "0x04",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Broan SMSC080 Exhaust Fan",
+            "description": "Broan SMSC080 Exhaust Fan",
+            "cat": "0x05",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "EZTherm ",
+            "description": "EZTherm",
+            "cat": "0x05",
+            "subcat": "0x01",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Broan SMSC110 Exhaust Fan ",
+            "description": "Broan SMSC110 Exhaust Fan",
+            "cat": "0x05",
+            "subcat": "0x02",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Adapter",
+            "description": "Thermostat Adapter [2441V]",
+            "cat": "0x05",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Adapter",
+            "description": "Thermostat Adapter [2441V]",
+            "cat": "0x05",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Adapter",
+            "description": "Thermostat Adapter [2441V]",
+            "cat": "0x05",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Adapter",
+            "description": "Thermostat Adapter [2441V]",
+            "cat": "0x05",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Adapter",
+            "description": "Thermostat Adapter [2441V]",
+            "cat": "0x05",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "7 Day Thermostat",
+            "description": "7 Day Thermostat [4715]",
+            "cat": "0x05",
+            "subcat": "0x09",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat",
+            "description": "Thermostat [2441TH]",
+            "cat": "0x05",
+            "subcat": "0x08",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat",
+            "description": "Thermostat [2441TH]",
+            "cat": "0x05",
+            "subcat": "0x0B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Energy Display",
+            "description": "Thermostat [2441TH]",
+            "cat": "0x09",
+            "subcat": "0x0D",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Wireless Thermostat",
+            "description": "Wireless Thermostat [2441ZTH]",
+            "cat": "0x05",
+            "subcat": "0x07",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Wireless Thermostat",
+            "description": "Wireless Thermostat [2441ZTH]",
+            "cat": "0x05",
+            "subcat": "0x0A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Integrated Remote Control Thermostat",
+            "description": "Integrated Remote Control Thermostat [2491T1E]",
+            "cat": "0x05",
+            "subcat": "0x0E",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Integrated Remote Control Thermostat",
+            "description": "Integrated Remote Control Thermostat [2491T1E]",
+            "cat": "0x05",
+            "subcat": "0x0E",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "EZTherm",
+            "description": "EZThermx",
+            "cat": "0x05",
+            "subcat": "0x04",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Broan, Venmar, BEST Rangehoods ",
+            "description": "Broan, Venmar, BEST Rangehoods",
+            "cat": "0x05",
+            "subcat": "0x05",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat",
+            "description": "Thermostat [2732-422]",
+            "cat": "0x05",
+            "subcat": "0x0F",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat",
+            "description": "Thermostat [2732-522]",
+            "cat": "0x05",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Wireless Thermostat",
+            "description": "Wireless Thermostat [2732-432]",
+            "cat": "0x05",
+            "subcat": "0x11",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Wireless Thermostat",
+            "description": "Wireless Thermostat [2732-532]",
+            "cat": "0x05",
+            "subcat": "0x12",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "EZPool",
+            "description": "EZPool",
+            "cat": "0x06",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "I/O Linc",
+            "description": "I/O Linc [2450]",
+            "cat": "0x07",
+            "subcat": "0x00",
+            "class": "IOLinc"
+        },
+        {
+            "name": "I/O Linc",
+            "description": "I/O Linc [2450]",
+            "cat": "0x07",
+            "subcat": "0x00",
+            "class": "IOLinc"
+        },
+        {
+            "name": "I/O Linc",
+            "description": "I/O Linc [2450]",
+            "cat": "0x07",
+            "subcat": "0x00",
+            "class": "IOLinc"
+        },
+        {
+            "name": "I/O Linc",
+            "description": "I/O Linc [2450-50-60]",
+            "cat": "0x07",
+            "subcat": "0x0D",
+            "class": "IOLinc"
+        },
+        {
+            "name": "I/O Module",
+            "description": "I/O Module [2248-222]",
+            "cat": "0x07",
+            "subcat": "0x0E",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "I/O Module",
+            "description": "I/O Module [2248-422]",
+            "cat": "0x07",
+            "subcat": "0x0F",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "I/O Module",
+            "description": "I/O Module [2248-442]",
+            "cat": "0x07",
+            "subcat": "0x10",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "I/O Module",
+            "description": "I/O Module [2248-522]",
+            "cat": "0x07",
+            "subcat": "0x11",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZSns1W",
+            "description": "EZSns1W Sensor Interface Module",
+            "cat": "0x07",
+            "subcat": "0x01",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZIO8T I/O Module",
+            "description": "EZIO8T I/O Module",
+            "cat": "0x07",
+            "subcat": "0x02",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZIO2X4",
+            "description": "EZIO2X4",
+            "cat": "0x07",
+            "subcat": "0x03",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZIO8SA",
+            "description": "EZIO8SA",
+            "cat": "0x07",
+            "subcat": "0x04",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZSnsRF",
+            "description": "EZSnsRF",
+            "cat": "0x07",
+            "subcat": "0x05",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZISnsRf",
+            "description": "EZISnsRf",
+            "cat": "0x07",
+            "subcat": "0x06",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZIO6I",
+            "description": "EZIO6I",
+            "cat": "0x07",
+            "subcat": "0x07",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZIO4O",
+            "description": "EZIO4O",
+            "cat": "0x07",
+            "subcat": "0x08",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "SynchroLinc",
+            "description": "SynchroLinc [2423A5]",
+            "cat": "0x07",
+            "subcat": "0x09",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "SynchroLinc",
+            "description": "SynchroLinc [2423A5]",
+            "cat": "0x07",
+            "subcat": "0x09",
+            "class": "SensorActuatorDevice"
+        },
+        {
+            "name": "EZEnergy",
+            "description": "EZEnergy",
+            "cat": "0x09",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "OnSitePro Leak Detector",
+            "description": "OnSitePro Leak Detector",
+            "cat": "0x09",
+            "subcat": "0x01",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "OnSitePro Control Valve",
+            "description": "OnSitePro Control Valve",
+            "cat": "0x09",
+            "subcat": "0x02",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "iMeter Solo",
+            "description": "iMeter Solo [2423A1]",
+            "cat": "0x09",
+            "subcat": "0x07",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "iMeter Solo",
+            "description": "iMeter Solo [2423A1]",
+            "cat": "0x09",
+            "subcat": "0x07",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "220V/240V 30 AMP Load Controller Normally Open",
+            "description": "220V/240V 30 AMP Load Controller Normally Open [2477SA1]",
+            "cat": "0x09",
+            "subcat": "0x0A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "220V/240V 30 AMP Load Controller Normally Open",
+            "description": "220V/240V 30 AMP Load Controller Normally Open [2477SA1]",
+            "cat": "0x09",
+            "subcat": "0x0A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "220V/240V 30 AMP Load Controller Normally Closed",
+            "description": "220V/240V 30 AMP Load Controller Normally Closed [2477SA2]",
+            "cat": "0x09",
+            "subcat": "0x0B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "220V/240V 30 AMP Load Controller Normally Closed",
+            "description": "220V/240V 30 AMP Load Controller Normally Closed [2477SA2]",
+            "cat": "0x09",
+            "subcat": "0x0B",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Network Hub",
+            "description": "Network Hub [4700]",
+            "cat": "0x09",
+            "subcat": "0x10",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Somfy Drape Controller RF Bridge",
+            "description": "Somfy Drape Controller RF Bridge",
+            "cat": "0x0E",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Micro Open/Close",
+            "description": "Micro Open/Close [2444-222]",
+            "cat": "0x0E",
+            "subcat": "0x01",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Micro Open/Close",
+            "description": "Micro Open/Close [2444-422]",
+            "cat": "0x0E",
+            "subcat": "0x02",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Micro Open/Close",
+            "description": "Micro Open/Close [2444-522]",
+            "cat": "0x0E",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Weiland Doors' Central Drive and Controller",
+            "description": "Weiland Doors' Central Drive and Controller",
+            "cat": "0x0F",
+            "subcat": "0x00",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Weiland Doors' Secondary Central Drive",
+            "description": "Weiland Doors' Secondary Central Drive",
+            "cat": "0x0F",
+            "subcat": "0x01",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Weiland Doors' Assist Drive",
+            "description": "Weiland Doors' Assist Drive",
+            "cat": "0x0F",
+            "subcat": "0x02",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Weiland Doors' Elevation Drive",
+            "description": "Weiland Doors' Elevation Drive",
+            "cat": "0x0F",
+            "subcat": "0x03",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "GarageHawk Garage Unit",
+            "description": "GarageHawk Garage Unit",
+            "cat": "0x0F",
+            "subcat": "0x04",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "GarageHawk Remote Unit",
+            "description": "GarageHawk Remote Unit",
+            "cat": "0x0F",
+            "subcat": "0x05",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "MorningLinc",
+            "description": "MorningLinc [2458A1]",
+            "cat": "0x0F",
+            "subcat": "0x06",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "MorningLinc",
+            "description": "MorningLinc [2458A1]",
+            "cat": "0x0F",
+            "subcat": "0x06",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Lock Controller",
+            "description": "Lock Controller [2862-222]",
+            "cat": "0x0F",
+            "subcat": "0x0A",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Motion Sensor",
+            "description": "Motion Sensor [2420M]",
+            "cat": "0x10",
+            "subcat": "0x01",
+            "class": "MotionSensor"
+        },
+        {
+            "name": "Motion Sensor",
+            "description": "Motion Sensor [2420M]",
+            "cat": "0x10",
+            "subcat": "0x01",
+            "class": "MotionSensor"
+        },
+        {
+            "name": "Motion Sensor",
+            "description": "Motion Sensor [2842-222]",
+            "cat": "0x10",
+            "subcat": "0x01",
+            "class": "MotionSensor"
+        },
+        {
+            "name": "Motion Sensor",
+            "description": "Motion Sensor [4716]",
+            "cat": "0x10",
+            "subcat": "0x03",
+            "class": "MotionSensor"
+        },
+        {
+            "name": "Motion Sensor",
+            "description": "Motion Sensor [2842-422]",
+            "cat": "0x10",
+            "subcat": "0x04",
+            "class": "MotionSensor"
+        },
+        {
+            "name": "Motion Sensor",
+            "description": "Motion Sensor [2842-522]",
+            "cat": "0x10",
+            "subcat": "0x05",
+            "class": "MotionSensor"
+        },
+        {
+            "name": "Deadbolt",
+            "description": "Deadbolt [2863-222]",
+            "cat": "0x0F",
+            "subcat": "0x07",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Deadbolt",
+            "description": "Deadbolt [2863-422]",
+            "cat": "0x0F",
+            "subcat": "0x08",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Deadbolt",
+            "description": "Deadbolt [2863-522]",
+            "cat": "0x0F",
+            "subcat": "0x09",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Open/Close Sensor",
+            "description": "Open/Close Sensor [2421]",
+            "cat": "0x10",
+            "subcat": "0x02",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Open/Close Sensor",
+            "description": "Open/Close Sensor [2843-222]",
+            "cat": "0x10",
+            "subcat": "0x02",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Open/Close Sensor",
+            "description": "Open/Close Sensor [2843-222]",
+            "cat": "0x10",
+            "subcat": "0x02",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Open/Close Sensor",
+            "description": "Open/Close Sensor [2843-422]",
+            "cat": "0x10",
+            "subcat": "0x06",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Open/Close Sensor",
+            "description": "Open/Close Sensor [2843-522]",
+            "cat": "0x10",
+            "subcat": "0x07",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Leak Sensor",
+            "description": "Leak Sensor [2852-222]",
+            "cat": "0x10",
+            "subcat": "0x08",
+            "class": "LeakSensor"
+        },
+        {
+            "name": "Door Sensor",
+            "description": "Door Sensor [2843-232]",
+            "cat": "0x10",
+            "subcat": "0x09",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Door Sensor",
+            "description": "Door Sensor [2845-222]",
+            "cat": "0x10",
+            "subcat": "0x11",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Door Sensor",
+            "description": "Door Sensor [2845-422]",
+            "cat": "0x10",
+            "subcat": "0x14",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Door Sensor",
+            "description": "Door Sensor [2845-522]",
+            "cat": "0x10",
+            "subcat": "0x15",
+            "class": "OpenCloseSensor"
+        },
+        {
+            "name": "Smoke Bridge",
+            "description": "Smoke Detector [2982-222]",
+            "cat": "0x10",
+            "subcat": "0x0A",
+            "class": "SecurityDevice"
+        },
+        {
+            "name": "Thermostat Heat Pump",
+            "description": "Thermostat Heat Pump [2732-232]",
+            "cat": "0x05",
+            "subcat": "0x13",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Heat Pump",
+            "description": "Thermostat Heat Pump [2732-432]",
+            "cat": "0x05",
+            "subcat": "0x14",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Thermostat Heat Pump",
+            "description": "Thermostat Heat Pump [2732-532]",
+            "cat": "0x05",
+            "subcat": "0x15",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": "Insteon Thermostat",
+            "description": "Thermostat Heat Pump [2441TH]",
+            "cat": "0x05",
+            "subcat": "0x16",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": " Insteon Thermostat",
+            "description": "Thermostat Heat Pump [2732-422]",
+            "cat": "0x05",
+            "subcat": "0x17",
+            "class": "InsteonDevice"
+        },
+        {
+            "name": " Insteon Thermostat",
+            "description": "Thermostat Heat Pump [2732-522]",
+            "cat": "0x05",
+            "subcat": "0x18",
+            "class": "InsteonDevice"
+        }
+    ]
+}

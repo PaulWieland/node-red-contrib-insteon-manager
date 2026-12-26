@@ -10,6 +10,7 @@
 			modem: { value: '', type: 'insteon-modem-config' },
 			group: { value: '' },
 			name: { value: '' },
+			allowDiscreteBrightness: { value: true },
 		},
 		inputs: 0,
 		outputs: 0,
@@ -705,7 +706,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type="text/x-red" data-template-name="insteon-scene-config">
+<script type="text/html" data-template-name="insteon-scene-config">
 	
 	<div class='form-row'>
 		<label for='node-config-input-modem'>Insteon Modem</label>
@@ -718,6 +719,12 @@
 	<div class='form-row'>
 		<label for='node-config-input-name'><i class='icon-tag'></i> Name</label>
 		<input type='text' id='node-config-input-name' placeholder='Name'>
+	</div>
+	<div class='form-row'>
+		<label for='node-config-input-allowDiscreteBrightness' style='width:auto;'>
+			<input type='checkbox' id='node-config-input-allowDiscreteBrightness' style='width:auto; vertical-align:top; margin-right:6px;'>
+			Allow discrete brightness levels (fans out dim level to dimmable members)
+		</label>
 	</div>
 
 	<div class='form-row' style='height: 500px'>
@@ -775,7 +782,7 @@
 </script>
 
 <!-- Help Panel -->
-<script type="text/x-red" data-help-name="insteon-scene-config">
+<script type="text/html" data-help-name="insteon-scene-config">
 	<h3>Info</h3>
 	<p>Represents one insteon scene.</p>
 </script>

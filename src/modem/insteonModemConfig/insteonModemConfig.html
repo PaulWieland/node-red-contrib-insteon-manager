@@ -1,5 +1,41 @@
 <!-- Node Registration -->
 <script type='text/javascript'>
+	/* Deep-link helper: jump to and select a specific node when opened from Insteon Manager (?insteonNode=<id>) */
+	(function() {
+		function revealFromQuery() {
+			try {
+				const params = new URLSearchParams(window.location.search || '');
+				const targetId = params.get('insteonNode');
+				if (!targetId) return;
+				let attempts = 0;
+				const timer = setInterval(function() {
+					attempts++;
+					if (window.RED && RED.nodes && RED.view && typeof RED.view.reveal === 'function') {
+						const found = RED.nodes.node(targetId) || (typeof RED.nodes.workspace === 'function' ? RED.nodes.workspace(targetId) : null);
+						if (found) {
+							clearInterval(timer);
+							RED.view.reveal(targetId, true);
+							if (typeof RED.view.select === 'function') {
+								try { RED.view.select({ nodes: [found] }); } catch (e) {}
+							}
+							params.delete('insteonNode');
+							const qs = params.toString();
+							const cleanUrl = window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || '');
+							history.replaceState(null, '', cleanUrl);
+							return;
+						}
+					}
+					if (attempts > 40) clearInterval(timer);
+				}, 250);
+			} catch (e) {}
+		}
+		if (document.readyState === 'loading') {
+			document.addEventListener('DOMContentLoaded', revealFromQuery);
+		} else {
+			revealFromQuery();
+		}
+	})();
+
 	/** Type Registration **/
 	RED.nodes.registerType('insteon-modem-config',{
 		category: 'config',
@@ -24,51 +60,11 @@
 
 			/* Setting up lookup button */
 			$('#node-config-lookup-modems').click(_ =>
-				insteon.getInsteonPorts(insteon.renderInsteonPorts, e => insteon.sendErrorToDebugConsole(node.id, e))
+				insteon.getInsteonPorts(insteon.renderInsteonPorts, e => insteon.sendErrorToDebugConsole(node.id, (e && e.responseJSON) ? `${e.responseJSON.message}: ${e.responseJSON.caught}` : (e ? e.toString() : 'Unknown Error')))
 			);
-
-			/* Setting up accordion */
-			$('#accordion').accordion({heightStyle: 'fill'});
-
-			/* PLM links table */
-			insteon.getModemLinks(node.id, insteon.renderLinksTable, e => insteon.sendErrorToDebugConsole(node.id, e));	
-
-			/* Add device UI */
-			$('#add-device').click(e => {
-				e.preventDefault();
-				insteon.submitAddress(node, 'addNewDevice', $('#new-device-address').val());
-			});
-			
-			$('#add-scene').click(e => {
-				e.preventDefault();
-				
-				let newNode = {
-					id: RED.nodes.id(),
-					_def: RED.nodes.getType('insteon-scene-config'),
-					type: 'insteon-scene-config',
-					users: [],
-					modem: node.id,
-					group: $("#next-scene-number").val(),
-					name: $('#new-scene-name').val()
-				}
-				
-				RED.nodes.add(newNode);
-				
-				insteon.deployNR();
-				
-				setTimeout(() => {
-					RED.editor.editConfig('', 'insteon-scene-config', newNode.id);
-				}, 500);
-			});
-
-			/* Remove device UI */
-			$('#remove-device').click(e => {
-				e.preventDefault();
-				insteon.submitAddress(node, 'removeDevice', $('#device-address-to-remove').val());
-			});
 		},
     
-		//# Region Static methods, any of which MAY BE USED BY ANOTHER NODE in the node-red-contrib-insteon package
+		//# Region Static methods, any of which MAY BE USED BY ANOTHER NODE in the node-red-contrib-insteon-manager package
 		
 		//#region Manage Methods		
 		
@@ -112,6 +108,8 @@
 								cache: JSON.stringify(data.deviceCache)
 							}
 							RED.nodes.add(newNode);
+							RED.nodes.dirty(true);
+							RED.view.redraw();
 						}
 
 					// Remove the config node
@@ -119,6 +117,8 @@
 						let existingNode = insteon.getDeviceNode(address);
 						if(existingNode !== null){
 							RED.nodes.remove(existingNode.id);
+							RED.nodes.dirty(true);
+							RED.view.redraw();
 						}
 					}
 
@@ -126,12 +126,18 @@
 
 					$('#new-device-address').val('');
 					$('#new-device-name').val('');
-					insteon.renderLinksTable(data.links);
+					insteon.renderLinksTable(data.links, node.id);
 				},
 				e => {
 					$('#add-device,#remove-device').prop('disabled', false);
 
-					insteon.sendErrorToDebugConsole(node.id,`${e.responseJSON.message}: ${e.responseJSON.caught}`);
+					if(e.responseJSON && e.responseJSON.caught === "Invalid config node specified.") {
+						insteon.sendErrorToDebugConsole(node.id, "Please deploy this Modem Config node before managing devices.");
+					} else {
+						const errTitle = e.responseJSON ? e.responseJSON.message : "Error";
+						const errDetail = e.responseJSON ? e.responseJSON.caught : (e.responseText || e.statusText || String(e));
+						insteon.sendErrorToDebugConsole(node.id, `${errTitle}: ${errDetail}`);
+					}
 				}
 			);
 		},
@@ -158,19 +164,23 @@
 		 * In parallel, render the select drop down in the remove device panel
 		 * and calculate the next available scene number
 		 */
-		renderLinksTable: function(links){
+		renderLinksTable: function(links, modemNodeId){
 			let insteon = RED.nodes.getType("insteon-modem-config");
-
-			// If no links then do nothing
-			if(links.length === 0)
-				return;
-
-			// Hiding links hint for no PLM
-			$('#linkMessage').hide();
 
 			// Clearing links and address elements
 			$('#links').empty();
 			$('#device-address-to-remove').empty();
+
+			// If no links then show empty state
+			if(links.length === 0){
+				$('#scan-controls').hide();
+				$('#linkMessage').text('No links in PLM database.').show();
+				return;
+			}
+
+			// Hiding links hint for no PLM
+			$('#linkMessage').hide();
+			$('#scan-controls').show();
 
 			// Sorting links by group
 			links = links.sort((a, b) => a.type > b.type ? 1 : a.group > b.group ? 1 : b.group > a.group ? -1 : 0);
@@ -203,7 +213,7 @@
 				else{
 					$('<a>', {
 						href: '#',
-						html: `${insteon.toAddressString(link.device)}: ${deviceConfigNode.name}`,
+						text: `${insteon.toAddressString(link.device)}: ${insteon.formatConfigNodeLabel(deviceConfigNode)}`,
 						click: function(e){
 							e.preventDefault();
 							RED.editor.editConfig('', deviceConfigNode.type, deviceConfigNode.id);
@@ -250,20 +260,23 @@
 				
 
 				// Creating device row to hold device info
-				const row = insteon.renderDeviceRow(link, deviceCell, sceneCell);
+				const row = insteon.renderDeviceRow(link, deviceCell, sceneCell, modemNodeId);
 
 				// Appending device row to links table
 				row.appendTo($('#links'));
 
-				// Option text will be device id or device name
-				let optionText = deviceConfigNode === null ? insteon.toAddressString(link.device)
-				                                           : `${insteon.toAddressString(link.device)}: ${deviceConfigNode.name}`;
+				// Option text will be device id or device name (deduplicated in dropdown)
+				const addrStr = insteon.toAddressString(link.device);
+				if($(`#device-address-to-remove option[value="${addrStr}"]`).length === 0){
+					let optionText = deviceConfigNode === null ? addrStr
+					                                           : `${addrStr}: ${deviceConfigNode.name}`;
 
-				// Populate the select options in the remove device drop down with option text
-				$('<option/>', {
-					value: `${insteon.toAddressString(link.device)}`,
-					html: optionText
-				}).appendTo($('#device-address-to-remove'));
+					// Populate the select options in the remove device drop down with option text
+					$('<option/>', {
+						value: addrStr,
+						html: optionText
+					}).appendTo($('#device-address-to-remove'));
+				}
 
 			});
 			
@@ -285,13 +298,26 @@
 		},
 		
 		/* render a table row for renderLinksTable */
-		renderDeviceRow: function(link, deviceCell, sceneCell){
+		renderDeviceRow: function(link, deviceCell, sceneCell, modemNodeId){
+			let insteon = RED.nodes.getType("insteon-modem-config");
+			const addr = insteon.toAddressString(link.device);
+
 			// Table row
 			let row = $('<tr/>');
 
-			// Record Type Column
-			$('<td>', { style:'white-space:nowrap' })
-				.text(link.type === 1 ? 'Controller' : 'Responder')
+			// Record Type Column (PLM Role / Direction)
+			const isController = link.type === 1;
+			const badge = $('<span>', {
+				text: isController ? 'PLM → Device' : 'Device → PLM',
+				title: isController
+					? 'Controller: PLM sends commands to this device on this scene/group'
+					: 'Responder: PLM receives status/events from this device on this group',
+				style: isController
+					? 'display:inline-block; padding:1px 6px; border-radius:3px; font-size:11px; background:#e3f2fd; color:#1565c0; border:1px solid #90caf9;'
+					: 'display:inline-block; padding:1px 6px; border-radius:3px; font-size:11px; background:#e8f5e9; color:#2e7d32; border:1px solid #a5d6a7;'
+			});
+			$('<td>', { style:'white-space:nowrap; padding-right:8px;' })
+				.append(badge)
 				.appendTo(row);
 
 			// Device Column
@@ -299,18 +325,117 @@
 
 			// Scene Column
 			sceneCell.appendTo(row);
-			
-			// $('<td class="group">', { style:'white-space:nowrap' })
-			// 	.text(link.group)
-			// 	.appendTo(row);
 
-			// Blank Column
-			$('<td>', { style:'white-space:nowrap' })
-				.text('')
-				.appendTo(row);
+			// Status / Model Column
+			const statusCell = $('<td>', {
+				class: 'insteon-device-status',
+				'data-address': addr,
+				style: 'white-space:nowrap; font-size:12px;'
+			});
+			$('<a>', {
+				href: '#',
+				html: '<i class="fa fa-search"></i> Ping',
+				title: `Query ${addr} for online status and device model`,
+				click: function(e){
+					e.preventDefault();
+					insteon.querySingleDevice(modemNodeId, addr);
+				}
+			}).appendTo(statusCell);
+			statusCell.appendTo(row);
 
 			// Returning row
 			return row;
+		},
+
+		querySingleDevice: function(modemNodeId, address){
+			let insteon = RED.nodes.getType("insteon-modem-config");
+			const cells = $(`#links td.insteon-device-status[data-address="${address}"]`);
+			cells.html('<span style="color:#666;"><i class="fa fa-spinner fa-spin"></i> Querying...</span>');
+
+			return new Promise(resolve => {
+				$.ajax({
+					type: 'POST',
+					url: 'insteon-plm-query-device',
+					data: { id: modemNodeId, address: address },
+					success: data => {
+						if(data && data.online){
+							const label = (data.info && (data.info.description || data.info.name)) || 'Online';
+							const tip = data.info
+								? `Online — ${label} (Cat: ${data.info.cat}, Subcat: ${data.info.subcat}, FW: ${data.info.firmware || '?'})`
+								: 'Online';
+							cells.empty();
+							cells.each(function(){
+								const cell = $(this);
+								$('<span>', {
+									style: 'color:#2e7d32;',
+									title: tip,
+									html: `&#9679; ${label} `
+								}).appendTo(cell);
+								$('<a>', {
+									href: '#',
+									title: `Re-ping ${address}`,
+									html: '<i class="fa fa-refresh" style="font-size:11px; color:#888;"></i>',
+									click: function(e){
+										e.preventDefault();
+										insteon.querySingleDevice(modemNodeId, address);
+									}
+								}).appendTo(cell);
+							});
+						}else{
+							const errMsg = (data && data.error) ? data.error : 'No response';
+							cells.empty();
+							cells.each(function(){
+								const cell = $(this);
+								$('<span>', {
+									style: 'color:#999;',
+									title: `${errMsg} (device may be unplugged, out of range, or a sleeping battery sensor)`,
+									html: '&#9675; No response '
+								}).appendTo(cell);
+								$('<a>', {
+									href: '#',
+									title: `Retry ping for ${address}`,
+									html: '<i class="fa fa-refresh" style="font-size:11px; color:#888;"></i>',
+									click: function(e){
+										e.preventDefault();
+										insteon.querySingleDevice(modemNodeId, address);
+									}
+								}).appendTo(cell);
+							});
+						}
+						resolve(data);
+					},
+					error: err => {
+						cells.html('<span style="color:#c62828;">Error</span>');
+						resolve({ address, online: false, error: err });
+					}
+				});
+			});
+		},
+
+		scanAllDevices: async function(modemNodeId){
+			let insteon = RED.nodes.getType("insteon-modem-config");
+			const uniqueAddresses = [];
+			$('#links td.insteon-device-status').each(function(){
+				const addr = $(this).attr('data-address');
+				if(addr && uniqueAddresses.indexOf(addr) === -1){
+					uniqueAddresses.push(addr);
+				}
+			});
+
+			if(uniqueAddresses.length === 0) return;
+
+			$('#scan-devices').prop('disabled', true);
+			let onlineCount = 0;
+
+			for(let i = 0; i < uniqueAddresses.length; i++){
+				const addr = uniqueAddresses[i];
+				$('#scan-status').text(`Scanning ${i + 1} of ${uniqueAddresses.length} (${addr})...`);
+				const res = await insteon.querySingleDevice(modemNodeId, addr);
+				if(res && res.online) onlineCount++;
+			}
+
+			$('#scan-status').text(`Done: ${onlineCount} of ${uniqueAddresses.length} online`);
+			$('#scan-devices').prop('disabled', false);
 		},
 				
 		//#endregion		
@@ -413,8 +538,41 @@
 			
 			RED.nodes.eachConfig(c => c.type.match(/insteon.*device|modem.*config/) !== null ? devices.push(c) : null);
 			return devices.find(d =>
-				d.address.toUpperCase() === address.toUpperCase()
+				d.address && d.address.toUpperCase() === address.toUpperCase()
 			) || null;
+		},
+
+		formatConfigNodeLabel: function(configNode){
+			const typeLabels = {
+				'insteon-modem-config': 'Insteon Modem',
+				'insteon-device-config': 'Insteon Device',
+				'insteon-dimmable-lighting-device-config': 'Dimmable Lighting',
+				'insteon-dimmable-keypad-device-config': 'Keypad Dimmer',
+				'insteon-switched-lighting-device-config': 'Switched Lighting',
+				'insteon-switched-keypad-device-config': 'On/Off Keypad',
+				'insteon-security-device-config': 'Security Device',
+				'insteon-leak-sensor-device-config': 'Leak Sensor',
+				'insteon-motion-sensor-device-config': 'Motion Sensor',
+				'insteon-open-close-sensor-device-config': 'Open/Close Sensor',
+				'insteon-actuator-device-config': 'Actuator Device',
+				'insteon-io-linc-device-config': 'I/O Linc'
+			};
+
+			let typeText = typeLabels[configNode.type] || configNode.type;
+			if(configNode.type !== 'insteon-modem-config' && configNode.cache){
+				try{
+					const parsed = typeof configNode.cache === 'string' ? JSON.parse(configNode.cache) : configNode.cache;
+					if(parsed && parsed.info && (parsed.info.description || parsed.info.name)){
+						typeText = parsed.info.description || parsed.info.name;
+					}
+				}catch(e){}
+			}
+
+			const nameText = (configNode.name && configNode.name.trim())
+				? configNode.name.trim()
+				: (configNode.type === 'insteon-modem-config' ? (configNode.path || 'PLM') : 'Unnamed');
+
+			return `${nameText} (${typeText})`;
 		},
 		
 		getSceneNode: function(group){
@@ -532,7 +690,7 @@
 </script>
 
 <!-- Node Configuration -->
-<script type='text/x-red' data-template-name='insteon-modem-config'>
+<script type='text/html' data-template-name='insteon-modem-config'>
 	<div class='form-row'>
 		<label for='node-config-input-path'>Path</label>
 		<input type='text' id='node-config-input-path' style='width:66%;'>
@@ -546,63 +704,19 @@
 		<label for='node-config-input-address'>Address</label>
 		<input type='text' id='node-config-input-address' placeholder='AA.BB.CC' style='width:66%;'>
 	</div>
-
-	<div class='form-row' style='height: 500px'>
-
-	<div id='accordion'>
-	  <h3>PLM Insteon Link Database</h3>
-	  <div>
-		<p id='linkMessage'>Links can only be displayed after the PLM is connected.</p>
-		<table width='100%'>
-			<thead>
-				<tr>
-					<th style='text-align: left;'>Type</th>
-					<th style='text-align: left;'>Device</th>
-					<th style='text-align: left;'>Scene</th>
-					<th style='text-align: left;'>&nbsp;</th>
-				</tr>
-			</thead>
-			<tbody id='links'>
-			</tbody>
-		</table>
-	  </div>
-
-	  <h3>Add New Device</h3>
-	  <div>
-	  	<p>Links a new device with your PLM. If the device is battery powered, press and hold the set button until the device's LED blinks to keep it awake.</p>
-		<p>After a new device is linked with the PLM, you can set the device's insteon settings from it's configuration node.</p>
-		<input id='new-device-address' style='width: 100px' type='text' placeholder='AA.BB.CC' name='notASearchField1' />
-		<input id='new-device-name' style='width: 175px' type='text' placeholder='Living Room Switch' name='notASearchField2' />
-		<button id='add-device' class='btn'>Add Device</button>
-
-		<div class="insteon-status" style="text-align: left;"></div>
-
-	  </div>
-
-	  <h3>Remove Device</h3>
-	  <div>
-	  	<p>Removes the controller & responder links from both the device and the PLM.</p>
-		<p>If the device is battery powered, press and hold the set button until the device's LED blinks to keep it awake.</p>
-	  	<select id='device-address-to-remove'></select>
-		<button id='remove-device' class='btn'>Remove Device</button>
-		<div class="insteon-status" style="text-align: left;"></div>
-	  </div>
-
-	  <h3>Add Scene</h3>
-	  <div>
-		  <input id='next-scene-number' style='width: 25px' type='text' disabled='true' />
-		  <input id='new-scene-name' style='width: 175px' type='text' placeholder='Coming Home' name='notASearchField3' />
-		  <button id='add-scene' class='btn'>Add Scene</button>
-	  </div>
-	  
-	</div> <!-- End accordion -->
-
+	<div class='form-row' style='margin-top: 16px; padding: 12px; background: #f7f7f7; border: 1px solid #ddd; border-radius: 4px;'>
+		<p style='margin: 0 0 10px 0; color: #555;'>
+			All Insteon device linking, area maps, link databases, and scenes are managed in the <strong>Insteon Manager</strong> (changes save immediately without redeploying Node-RED flows).
+		</p>
+		<a href='insteon-manager' target='_blank' class='red-ui-button primary' style='width:100%; text-align:center; box-sizing:border-box;'>
+			<i class='fa fa-map-o'></i> Open Insteon Manager
+		</a>
 	</div>
 
 </script>
 
 <!-- Help Panel -->
-<script type='text/x-red' data-help-name='insteon-modem-config'>
+<script type='text/html' data-help-name='insteon-modem-config'>
 	<h3>Info</h3>
 	<p>Provides configuration options for a Insteon modem</p>
 	<p>The search button should return a list of available Insteon PowerLinc Modems to choose from, or you can type in the location if known.</p>
