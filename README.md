@@ -36,7 +36,27 @@ The Manager UI provides:
 - PLM link database synchronization and JSON backup/import
 - Real-time event stream via Server-Sent Events (SSE)
 
+### Manager UI Screenshots
+
+**Devices View**
+
+![Insteon Manager Devices View](https://raw.githubusercontent.com/PaulWieland/node-red-contrib-insteon-manager/main/docs/images/insteon-manager-devices.png)
+
+**Scenes View**
+
+![Insteon Manager Scenes View](https://raw.githubusercontent.com/PaulWieland/node-red-contrib-insteon-manager/main/docs/images/insteon-manager-scenes.png)
+
 ## Nodes
+
+### Node-RED Palette and Flow Screenshots
+
+**Insteon Palette and Live Flow**
+
+![Node-RED Insteon Palette and Flow](https://raw.githubusercontent.com/PaulWieland/node-red-contrib-insteon-manager/main/docs/images/nodered-nodes.png)
+
+**Node Configuration UI**
+
+![Node-RED Insteon Node Configuration](https://raw.githubusercontent.com/PaulWieland/node-red-contrib-insteon-manager/main/docs/images/nodered-node-config.png)
 
 ### Configuration Nodes
 
