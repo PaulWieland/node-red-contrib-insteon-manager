@@ -2244,6 +2244,7 @@
     listEl.innerHTML = draft.members.map((m, idx) => {
       const dev = state.devices[m.address];
       const isDim = dev?.capabilities?.controls?.dimmable;
+      const isDualOutlet = !!(dev?.capabilities?.controls?.dualOutlet);
       const isKp = dev ? isKeypadDevice(dev) : false;
       const kpButtons = isKp ? getKeypadSecondaryButtons(getKeypadMode(dev)) : [];
       return `
@@ -2258,6 +2259,12 @@
               <option value="controller" ${m.role === 'controller' ? 'selected' : ''}>Controller</option>
               <option value="both" ${m.role === 'both' ? 'selected' : ''}>Controller + Responder (3-Way)</option>
             </select>
+            ${isDualOutlet ? `
+              <select data-m-btn="${idx}" style="padding:3px 6px; font-size:12px;">
+                <option value="1" ${!m.button || Number(m.button) === 1 ? 'selected' : ''}>Top Outlet (Grp 1)</option>
+                <option value="2" ${Number(m.button) === 2 ? 'selected' : ''}>Bottom Outlet (Grp 2)</option>
+              </select>
+            ` : ''}
             ${isKp ? `
               <select data-m-btn="${idx}" style="padding:3px 6px; font-size:12px;">
                 <option value="0" ${!m.button || m.button <= 1 ? 'selected' : ''}>Main Load (Btn 1)</option>
@@ -2955,6 +2962,32 @@
     const activeEl = document.activeElement;
     const isEditingInsideDrawer = !!(activeEl && drawerBodyEl.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName));
     if (!force && drawerRenderedKey === key && (isEditingInsideDrawer || drawerDirty)) {
+      if (sc) {
+        const scDimmableCount = draft.members.filter(m => {
+          const d = state.devices[String(m.address || '').toUpperCase()];
+          return !!(d?.capabilities?.controls?.dimmable) && (!m.button || m.button <= 1);
+        }).length;
+        const scHasLevel = typeof sc.level === 'number';
+        const scIsOn = scHasLevel && sc.level > 0;
+        const scBadgeEl = document.getElementById('sc-control-badge');
+        if (scBadgeEl) {
+          scBadgeEl.innerHTML = !scHasLevel
+            ? '<span class="badge badge-gray">Unknown</span>'
+            : scIsOn
+              ? `<span class="badge badge-yellow">${scDimmableCount > 0 ? `ON · ${sc.level}%` : 'ON'}</span>`
+              : '<span class="badge badge-gray">OFF</span>';
+        }
+        const scOnBtn = document.getElementById('sc-on');
+        const scOffBtn = document.getElementById('sc-off');
+        if (scOnBtn) scOnBtn.classList.toggle('btn-primary', scIsOn);
+        if (scOffBtn) scOffBtn.classList.toggle('btn-primary', scHasLevel && !scIsOn);
+        const scDimEl = document.getElementById('sc-dim');
+        const scDimValEl = document.getElementById('sc-dim-val');
+        if (scDimEl && scHasLevel && document.activeElement !== scDimEl) {
+          scDimEl.value = String(sc.level);
+          if (scDimValEl) scDimValEl.textContent = `${sc.level}%`;
+        }
+      }
       return;
     }
     if (drawerRenderedKey !== key) {
@@ -2989,7 +3022,7 @@
         </div>
         <div>
           <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
-            <span>Control &nbsp;${stateBadge}</span>
+            <span>Control &nbsp;<span id="sc-control-badge">${stateBadge}</span></span>
           </div>
           <div class="control-row">
             <button id="sc-on" class="btn ${isOn ? 'btn-primary' : ''} btn-sm">On</button>
@@ -3129,8 +3162,18 @@
 
     document.getElementById('btn-sc-add-member').onclick = () => {
       const addr = document.getElementById('sc-add-dev').value;
-      if (!addr || draft.members.some(m => m.address === addr)) return;
-      draft.members.push({ address: addr, role: 'responder', onLevel: 100, rampRate: 31 });
+      if (!addr) return;
+      const dev = state.devices[addr];
+      const existing = draft.members.filter(m => m.address === addr);
+      if (dev?.capabilities?.controls?.dualOutlet) {
+        const usedBtns = new Set(existing.map(m => Number(m.button) || 1));
+        const nextBtn = !usedBtns.has(1) ? 1 : (!usedBtns.has(2) ? 2 : null);
+        if (nextBtn === null) return;
+        draft.members.push({ address: addr, role: 'responder', onLevel: 100, rampRate: 31, ...(nextBtn > 1 ? { button: nextBtn } : {}) });
+      } else {
+        if (existing.length > 0) return;
+        draft.members.push({ address: addr, role: 'responder', onLevel: 100, rampRate: 31 });
+      }
       drawerDirty = true;
       renderSceneMembersList(draft);
       updateSceneSaveButtonLabel(draft);
@@ -3275,6 +3318,54 @@
     const activeEl = document.activeElement;
     const isEditingInsideDrawer = !!(activeEl && drawerBodyEl.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName));
     if (!force && drawerRenderedKey === dev.address && (isEditingInsideDrawer || drawerDirty)) {
+      // Still patch the live Control badge, On/Off active state, and slider in-place without disturbing form edits
+      const liveCaps = dev.capabilities || { controls: { onOff: true, dimmable: false } };
+      const liveIsDimmer = !!(liveCaps.controls && liveCaps.controls.dimmable);
+      const liveHasLevel = typeof dev.level === 'number';
+      const liveIsOn = liveHasLevel && dev.level > 0;
+      const liveHasSensorIn = !!(liveCaps.controls && liveCaps.controls.sensorInput);
+      const badgesEl = document.getElementById('d-control-badges');
+      if (badgesEl) {
+        const sb = !liveHasLevel
+          ? '<span class="badge badge-gray">Unknown</span>'
+          : liveIsOn
+            ? `<span class="badge badge-yellow">${liveIsDimmer ? `ON · ${dev.level}%` : 'ON'}</span>`
+            : '<span class="badge badge-gray">OFF</span>';
+        const sens = liveHasSensorIn
+          ? (dev.sensorState === true
+              ? ' <span class="badge badge-green">Sensor: Closed</span>'
+              : dev.sensorState === false
+                ? ' <span class="badge badge-gray">Sensor: Open</span>'
+                : ' <span class="badge badge-gray">Sensor: ?</span>')
+          : '';
+        badgesEl.innerHTML = `${sb}${sens}`;
+      }
+      const onBtn = document.getElementById('d-on');
+      const offBtn = document.getElementById('d-off');
+      if (onBtn) onBtn.classList.toggle('btn-primary', liveIsOn);
+      if (offBtn) offBtn.classList.toggle('btn-primary', liveHasLevel && !liveIsOn);
+      const dimEl = document.getElementById('d-dim');
+      const dimValEl = document.getElementById('d-dim-val');
+      if (dimEl && liveHasLevel && document.activeElement !== dimEl) {
+        dimEl.value = String(dev.level);
+        if (dimValEl) dimValEl.textContent = `${dev.level}%`;
+      }
+      if (liveCaps.controls && liveCaps.controls.dualOutlet && dev.outletState) {
+        const topBadge = document.getElementById('d-out-top-badge');
+        const botBadge = document.getElementById('d-out-bot-badge');
+        if (topBadge) {
+          topBadge.className = `badge ${dev.outletState.top ? 'badge-yellow' : 'badge-gray'}`;
+          topBadge.textContent = dev.outletState.top ? 'ON' : 'OFF';
+        }
+        if (botBadge) {
+          botBadge.className = `badge ${dev.outletState.bottom ? 'badge-yellow' : 'badge-gray'}`;
+          botBadge.textContent = dev.outletState.bottom ? 'ON' : 'OFF';
+        }
+        document.getElementById('d-out-top-on')?.classList.toggle('btn-primary', !!dev.outletState.top);
+        document.getElementById('d-out-top-off')?.classList.toggle('btn-primary', !dev.outletState.top);
+        document.getElementById('d-out-bot-on')?.classList.toggle('btn-primary', !!dev.outletState.bottom);
+        document.getElementById('d-out-bot-off')?.classList.toggle('btn-primary', !dev.outletState.bottom);
+      }
       return;
     }
     if (drawerRenderedKey !== dev.address) {
@@ -3330,20 +3421,20 @@
         return `
       <div>
         <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
-          <span>Control &nbsp;${stateBadge}${sensorBadge}</span>
+          <span>Control &nbsp;<span id="d-control-badges">${stateBadge}${sensorBadge}</span></span>
           <button id="d-refresh-state" class="btn btn-sm" style="text-transform:none; letter-spacing:0; font-weight:500;">↻ Refresh</button>
         </div>
         ${isDualOutlet ? `
           <div style="display:flex; flex-direction:column; gap:6px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span style="font-size:12px;">Top Outlet <span class="badge ${dev.outletState?.top ? 'badge-yellow' : 'badge-gray'}">${dev.outletState ? (dev.outletState.top ? 'ON' : 'OFF') : '?'}</span></span>
+              <span style="font-size:12px;">Top Outlet <span id="d-out-top-badge" class="badge ${dev.outletState?.top ? 'badge-yellow' : 'badge-gray'}">${dev.outletState ? (dev.outletState.top ? 'ON' : 'OFF') : '?'}</span></span>
               <div style="display:flex; gap:5px;">
                 <button id="d-out-top-on" class="btn btn-sm ${dev.outletState?.top ? 'btn-primary' : ''}">On</button>
                 <button id="d-out-top-off" class="btn btn-sm ${dev.outletState && !dev.outletState.top ? 'btn-primary' : ''}">Off</button>
               </div>
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span style="font-size:12px;">Bottom Outlet <span class="badge ${dev.outletState?.bottom ? 'badge-yellow' : 'badge-gray'}">${dev.outletState ? (dev.outletState.bottom ? 'ON' : 'OFF') : '?'}</span></span>
+              <span style="font-size:12px;">Bottom Outlet <span id="d-out-bot-badge" class="badge ${dev.outletState?.bottom ? 'badge-yellow' : 'badge-gray'}">${dev.outletState ? (dev.outletState.bottom ? 'ON' : 'OFF') : '?'}</span></span>
               <div style="display:flex; gap:5px;">
                 <button id="d-out-bot-on" class="btn btn-sm ${dev.outletState?.bottom ? 'btn-primary' : ''}">On</button>
                 <button id="d-out-bot-off" class="btn btn-sm ${dev.outletState && !dev.outletState.bottom ? 'btn-primary' : ''}">Off</button>
@@ -3399,11 +3490,14 @@
           </div>
           ${hasOnOff ? (() => {
             const peers = getLinkedPeerDevices(dev);
+            const canBeVirtualRemote = ['inwall-dimmer', 'keypad-dimmer', 'inwall-switch', 'keypad-switch'].includes(caps.profile) && !/in-?linelinc/i.test(dev.description || dev.model || '');
             return `
+          ${canBeVirtualRemote ? `
           <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
             <input id="d-is-remote" type="checkbox" ${dev.role === 'remote' ? 'checked' : ''}>
             <span>No wired load (virtual 3-way remote)</span>
           </label>
+          ` : ''}
           ${(caps.controls?.rawDimmable || dev.cat === '0x01') ? `
           <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;" title="Masks all dimming controls and always sends Fast On / Fast Off (for non-dimmable LED drivers)">
             <input id="d-force-onoff" type="checkbox" ${dev.forceOnOff ? 'checked' : ''}>
@@ -3482,7 +3576,7 @@
                 const memHex = Array.isArray(l.address) && l.address.length === 2
                   ? l.address.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('')
                   : '';
-                const sc = (isPlm && l.group >= 2) ? state.scenes[String(l.group)] : null;
+                const sc = (isPlm && !l.Type?.control && l.group >= 2) ? state.scenes[String(l.group)] : null;
                 const titleHtml = (opts.showSceneTitle && sc)
                   ? `<a href="#" data-open-scene="${sc.group}" style="text-decoration:none; font-weight:500; color:var(--nr-blue);">${esc(formatFullSceneName(sc))}</a>`
                   : (isKnown && !isPlm)
@@ -3543,7 +3637,7 @@
                 const isPlm = peerAddr === plmAddrUpper;
                 const peerDev = state.devices[peerAddr];
                 const isKnown = isPlm || (!!peerDev && plmLinkedAddrs.has(peerAddr));
-                if (isPlm && l.group >= 2) sceneLinks.push(l);
+                if (isPlm && !l.Type?.control && l.group >= 2) sceneLinks.push(l);
                 else if (isPlm) plmBaseLinks.push(l);
                 else if (isKnown) peerLinks.push(l);
                 else unmanagedLinks.push(l);

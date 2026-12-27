@@ -361,16 +361,34 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 				patch.unlinked = true;
 			}
 			// Update live state from direct ACKs (cmd2 = exact level 0..255) and physical broadcasts (0x11-0x14)
+			const devEntry = store.getState().devices[addr];
+			const devCaps = getDeviceCapabilities(devEntry?.cat, devEntry?.subcat, devEntry?.description || devEntry?.model);
 			const nowIso = new Date().toISOString();
 			const isSwitchCmd = p.cmd1 === 0x11 || p.cmd1 === 0x12 || p.cmd1 === 0x13 || p.cmd1 === 0x14;
 			const isOffCmd = p.cmd1 === 0x13 || p.cmd1 === 0x14;
 			const isFastCmd = p.cmd1 === 0x12 || p.cmd1 === 0x14;
-			if (p.cmd1 === 0x11 || p.cmd1 === 0x12) {
+			if (devCaps.controls.dualOutlet && isSwitchCmd) {
+				// Only physical Group Broadcasts (subtype 6) and ALL-Link Cleanups (subtype 2) carry the outlet group (1=top, 2=bottom).
+				// Direct ACKs (subtype 1) do not include D1=0x02, and our command endpoint already updates outletState accurately.
+				if (p.Flags?.subtype === 6 || p.Flags?.subtype === 2) {
+					const btnGroup = p.Flags?.subtype === 6
+						? (Array.isArray(p.to) && typeof p.to[2] === 'number' ? p.to[2] : 1)
+						: (typeof p.cmd2 === 'number' && p.cmd2 > 0 ? p.cmd2 : 1);
+					const prevOut = devEntry?.outletState || { top: false, bottom: false };
+					const nextOut = {
+						top: btnGroup === 1 ? !isOffCmd : prevOut.top,
+						bottom: btnGroup === 2 ? !isOffCmd : prevOut.bottom
+					};
+					patch.outletState = nextOut;
+					patch.level = (nextOut.top || nextOut.bottom) ? 100 : 0;
+					patch.stateUpdatedAt = nowIso;
+				}
+			} else if (p.cmd1 === 0x11 || p.cmd1 === 0x12) {
 				const isDirectAck = p.Flags?.subtype === 1; // ACKofDirectMessage
 				if (isDirectAck && typeof p.cmd2 === 'number') {
 					patch.level = Math.round((p.cmd2 / 255) * 100);
 				} else {
-					const cachedOn = store.getState().devices[addr]?.extendedConfig?.onLevel;
+					const cachedOn = devEntry?.extendedConfig?.onLevel;
 					patch.level = typeof cachedOn === 'number' ? Math.round((cachedOn / 255) * 100) : 100;
 				}
 				patch.stateUpdatedAt = nowIso;
@@ -379,7 +397,6 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 				patch.stateUpdatedAt = nowIso;
 			}
 			// Battery sensor heartbeat (Group 4 broadcast: 0x11 = healthy, 0x13 = low battery)
-			const devEntry = store.getState().devices[addr];
 			if (p.Flags?.subtype === 6 && Array.isArray(p.to) && p.to[2] === 0x04 && (p.cmd1 === 0x11 || p.cmd1 === 0x13)) {
 				patch.lastHeartbeat = nowIso;
 				patch.batteryLow = (p.cmd1 === 0x13);
@@ -394,6 +411,13 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 
 			// Propagate physical group broadcasts (subtype 6) / ALL-Link cleanups (subtype 2) to controlled scenes & 3-way peers
 			const isPhysicalGroup = p.Flags?.subtype === 6 || p.Flags?.subtype === 2;
+			const isManualDimEnd = p.cmd1 === 0x18 || p.cmd1 === 0x15 || p.cmd1 === 0x16;
+			if (isManualDimEnd && isPhysicalGroup) {
+				const btnGroup = p.Flags?.subtype === 6
+					? (Array.isArray(p.to) && typeof p.to[2] === 'number' ? p.to[2] : 1)
+					: (typeof p.cmd2 === 'number' && p.cmd2 > 0 ? p.cmd2 : 1);
+				scheduleManualDimStatusPoll(RED, addr, btnGroup);
+			}
 			if (isSwitchCmd && isPhysicalGroup) {
 				const btnGroup = p.Flags?.subtype === 6
 					? (Array.isArray(p.to) && typeof p.to[2] === 'number' ? p.to[2] : 1)
@@ -500,6 +524,107 @@ function enrichDevice(dev: any): any {
 	};
 }
 
+const manualDimPollTimers = new Map<string, NodeJS.Timeout>();
+
+function scheduleManualDimStatusPoll(RED: any, address: string, btnGroup?: number): void {
+	const addr = address.toUpperCase();
+	const prev = manualDimPollTimers.get(addr);
+	if (prev) clearTimeout(prev);
+
+	const timer = setTimeout(() => {
+		manualDimPollTimers.delete(addr);
+		if (!activeModemNode?.plm?.connected) return;
+		const store = getManagerStore(RED);
+		if (!store.getState().devices[addr]) return;
+
+		runPlmJob(`Querying level for ${addr}...`, async () => {
+			const plm = getActivePlm();
+			const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+			const pkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+			if (!pkt || typeof pkt.cmd2 !== 'number') return;
+
+			const lvl = Math.round((pkt.cmd2 / 255) * 100);
+			const nowIso = new Date().toISOString();
+			const updated = store.upsertDevice(addr, {
+				online: true,
+				level: lvl,
+				stateUpdatedAt: nowIso,
+				lastSeen: nowIso
+			});
+			broadcastEvent('device-updated', updated);
+
+			if (typeof btnGroup === 'number') {
+				const st = store.getState();
+				const updatedPeers = new Set<string>([addr]);
+				let sceneUpdated = false;
+
+				for (const sc of Object.values(st.scenes || {})) {
+					const members = sc.members || [];
+					const isCtrl = members.some(m =>
+						m.address.toUpperCase() === addr &&
+						(m.role === 'controller' || m.role === 'both') &&
+						(m.button || 1) === btnGroup
+					);
+					if (!isCtrl) continue;
+
+					store.upsertScene(sc.group, sc.name, undefined, { level: lvl, stateUpdatedAt: nowIso });
+					sceneUpdated = true;
+					emitSceneStateEvent({
+						group: sc.group,
+						sceneName: sc.name || `Scene ${sc.group}`,
+						areaName: sc.areaName || (sc as any).floorName || '',
+						room: sc.room || '',
+						topic: lvl > 0 ? 'on' : 'off',
+						status: lvl > 0 ? 'on' : 'off',
+						level: lvl,
+						fast: false,
+						source: 'physical',
+						triggerAddress: addr,
+						triggerButton: btnGroup,
+						timestamp: nowIso
+					});
+
+					for (const m of members) {
+						const peerAddr = m.address.toUpperCase();
+						if (updatedPeers.has(peerAddr) || !st.devices[peerAddr]) continue;
+						if (m.role !== 'responder' && m.role !== 'both') continue;
+						const peerDev = st.devices[peerAddr];
+						const peerCaps = getDeviceCapabilities(peerDev.cat, peerDev.subcat, peerDev.description || peerDev.model);
+						const peerDimmable = !!peerCaps.controls.dimmable && !peerDev.forceOnOff;
+						const peerLevel = peerDimmable ? lvl : (lvl > 0 ? 100 : 0);
+						const peerUpd = store.upsertDevice(peerAddr, { level: peerLevel, stateUpdatedAt: nowIso });
+						broadcastEvent('device-updated', peerUpd);
+						updatedPeers.add(peerAddr);
+					}
+				}
+
+				for (const [peerAddr, peerDev] of Object.entries(st.devices || {})) {
+					if (updatedPeers.has(peerAddr)) continue;
+					const matchLink = (peerDev.links || []).find((l: any) =>
+						l.Type?.active &&
+						!l.Type?.control &&
+						(l.deviceAddress || '').toUpperCase() === addr &&
+						Number(l.group) === btnGroup
+					);
+					if (!matchLink) continue;
+					const peerCaps = getDeviceCapabilities(peerDev.cat, peerDev.subcat, peerDev.description || peerDev.model);
+					const peerDimmable = !!peerCaps.controls.dimmable && !peerDev.forceOnOff;
+					const peerLevel = peerDimmable ? lvl : (lvl > 0 ? 100 : 0);
+					const peerUpd = store.upsertDevice(peerAddr, { level: peerLevel, stateUpdatedAt: nowIso });
+					broadcastEvent('device-updated', peerUpd);
+					updatedPeers.add(peerAddr);
+				}
+
+				if (sceneUpdated) {
+					broadcastEvent('state-updated', { reason: 'physical-scene-update', from: addr, group: btnGroup });
+				}
+			}
+		}).catch(() => {});
+	}, 400);
+
+	manualDimPollTimers.set(addr, timer);
+}
+
 function broadcastEvent(event: string, data: any): void {
 	const out = event === 'device-updated' ? enrichDevice(data) : data;
 	const payload = `event: ${event}\ndata: ${JSON.stringify(out)}\n\n`;
@@ -536,23 +661,75 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 		const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 		let config: any = undefined;
 		let extendedConfig: any = undefined;
-		let links: any[] = [];
+		let links: any[] | undefined = undefined;
 		let level: number | undefined = undefined;
+		let outletState: { top: boolean; bottom: boolean } | undefined = undefined;
+		const syncCaps = getDeviceCapabilities(catHex, subcatHex, full?.description || full?.name);
 
 		try {
-			const statusPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
-			if (statusPkt && typeof statusPkt.cmd2 === 'number') {
-				level = Math.round((statusPkt.cmd2 / 255) * 100);
+			if (syncCaps.controls.dualOutlet) {
+				const outPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+				if (outPkt && typeof outPkt.cmd2 === 'number') {
+					const mask = Number(outPkt.cmd2);
+					outletState = { top: (mask & 0x01) !== 0, bottom: (mask & 0x02) !== 0 };
+					level = (outletState.top || outletState.bottom) ? 100 : 0;
+				}
+			} else {
+				const statusPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+				if (statusPkt && typeof statusPkt.cmd2 === 'number') {
+					level = Math.round((statusPkt.cmd2 / 255) * 100);
+				}
 			}
 		} catch {}
 		try { config = await device?.readConfig(); } catch {}
 		try { extendedConfig = await device?.readExtendedConfig(); } catch {}
 		try {
-			const rawLinks = await device?.syncLinks() ?? [];
+			const rawLinks = await retryPlmOp(`Reading links from ${addr}`, async () => (await device?.syncLinks()) ?? []);
 			links = rawLinks.map((l: any) => ({
 				...l,
 				deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
 			}));
+
+			// Dual-Band On/Off Outlet (2663-222): Group 1 = Top, Group 2 = Bottom.
+			// Ensure Group 2 Controller (outlet) -> Responder (PLM) link exists so manual bottom-outlet presses report to the PLM.
+			if (syncCaps.controls.dualOutlet && plm.info?.id) {
+				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+				const hasDevG2Ctrl = (links || []).some((l: any) =>
+					l.Type?.active &&
+					Boolean(l.Type?.control) &&
+					String(l.deviceAddress || '').toUpperCase() === plmAddr &&
+					Number(l.group) === 2
+				);
+				const plmLinks = store.getState().plm?.links || [];
+				const hasPlmG2Resp = plmLinks.some((l: any) =>
+					String(l.device || '').toUpperCase() === addr &&
+					Number(l.group) === 2 &&
+					!l.control
+				);
+				if (!hasDevG2Ctrl || !hasPlmG2Resp) {
+					try {
+						if (!hasPlmG2Resp) {
+							await plm.manageAllLinkRecord(
+								addrBytes,
+								0x02 as Byte,
+								AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+								AllLinkRecordType.Responder,
+								[raw.cat as Byte, raw.subcat as Byte, raw.firmware as Byte]
+							);
+						}
+						if (!hasDevG2Ctrl) {
+							await writeDeviceLink(plm, addr, plmAddr, 2, true, 100, 0, 2);
+						}
+						const refreshed = await device?.syncLinks() ?? [];
+						links = refreshed.map((l: any) => ({
+							...l,
+							deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
+						}));
+						await plm.syncLinks();
+						if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+					} catch {}
+				}
+			}
 		} catch {}
 
 		const updated = store.upsertDevice(addr, {
@@ -561,6 +738,7 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 			lastSeen: new Date().toISOString(),
 			lastSynced: new Date().toISOString(),
 			...(level !== undefined ? { level, stateUpdatedAt: new Date().toISOString() } : {}),
+			...(outletState ? { outletState } : {}),
 			model: full?.name || 'Unknown Device',
 			description: full?.description || `Cat ${catHex} / Subcat ${subcatHex}`,
 			cat: catHex,
@@ -569,7 +747,7 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 			deviceClass: full?.class || 'InsteonDevice',
 			config,
 			extendedConfig,
-			links
+			...(links !== undefined ? { links } : {})
 		});
 
 		broadcastEvent('device-updated', updated);
@@ -780,6 +958,24 @@ export async function executeSceneCommand(
 }
 
 /* Helper: write or update a link record in a device's EEPROM (handling High Water Mark cleanly) */
+async function retryPlmOp<T>(label: string, fn: () => Promise<T>, maxAttempts: number = 2): Promise<T> {
+	let lastErr: any;
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		try {
+			return await fn();
+		} catch (err: any) {
+			lastErr = err;
+			const msg = String(err?.message || '');
+			const isTimeout = /timeout|timed out/i.test(msg);
+			if (!isTimeout || attempt >= maxAttempts) {
+				throw new Error(`${label}: ${msg || 'command failed'}`);
+			}
+			await new Promise(r => setTimeout(r, 450));
+		}
+	}
+	throw lastErr;
+}
+
 async function writeDeviceLink(
 	plm: PLM,
 	targetAddress: string,
@@ -792,21 +988,28 @@ async function writeDeviceLink(
 ): Promise<void> {
 	const addrBytes = Utilities.toAddressArray(targetAddress) as Byte[];
 	const foreignBytes = Utilities.toAddressArray(foreignAddress) as Byte[];
-	const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
-	const links: any[] = await device.syncLinks() ?? [];
+	const device: any = new InsteonDevice(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
+	const links: any[] = await retryPlmOp(`Reading links from ${targetAddress}`, async () => (await device.syncLinks()) ?? []);
 
 	const targetForeign = foreignAddress.toUpperCase();
 	const onLevelByte = Math.round((Math.max(0, Math.min(100, onLevelPct)) / 100) * 255) as Byte;
 	const rampByte = Math.max(0, Math.min(31, rampRate)) as Byte;
 	const data3Byte = Math.max(1, Math.min(255, data3 || 1)) as Byte;
+	const desiredOnLevel = isController ? (0x01 as Byte) : onLevelByte;
+	const desiredRamp = isController ? (0x00 as Byte) : rampByte;
+	const desiredData3 = isController ? (Math.max(1, group) as Byte) : data3Byte;
 
-	// 1. Check if an active matching record already exists (update in place)
+	// 1. Check if an active matching record already exists (skip if identical, otherwise update in place)
 	const existing = links.find(l =>
 		l.Type?.active &&
 		Utilities.toAddressString(l.device).toUpperCase() === targetForeign &&
 		l.group === group &&
-		Boolean(l.Type?.control) === isController
+		Boolean(l.Type?.control) === isController &&
+		(isController || (l.data3 || 1) === data3Byte)
 	);
+	if (existing && existing.onLevel === desiredOnLevel && existing.rampRate === desiredRamp && (existing.data3 || 1) === desiredData3) {
+		return;
+	}
 
 	let slotAddress: Byte[] | null = existing ? existing.address : null;
 	let needNewHwm = false;
@@ -832,22 +1035,22 @@ async function writeDeviceLink(
 		}
 	}
 
-	await device.modifyDatabase(slotAddress, {
+	await retryPlmOp(`Writing link to ${targetAddress}`, () => device.modifyDatabase(slotAddress, {
 		group: group as Byte,
 		device: foreignBytes,
-		onLevel: isController ? (0x01 as Byte) : onLevelByte,
-		rampRate: isController ? (0x00 as Byte) : rampByte,
-		data3: isController ? (Math.max(1, group) as Byte) : data3Byte,
+		onLevel: desiredOnLevel,
+		rampRate: desiredRamp,
+		data3: desiredData3,
 		Type: {
 			active: true,
 			control: isController ? AllLinkRecordType.Controller : AllLinkRecordType.Responder,
 			highWater: false
 		}
-	});
+	}));
 
 	if (needNewHwm && slotAddress) {
 		const nextHwm = Utilities.nextLinkAddress(slotAddress);
-		await device.clearDatabaseRecord(nextHwm, true);
+		await retryPlmOp(`Advancing HWM on ${targetAddress}`, () => device.clearDatabaseRecord(nextHwm, true));
 	}
 }
 
@@ -1474,9 +1677,22 @@ export function registerManagerRoutes(RED: Red): void {
 			const updated = await runPlmJob(`Deleting link ${memHex.toUpperCase()} on ${address}...`, async () => {
 				const plm = getActivePlm();
 				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
-				await device.clearDatabaseRecord(memBytes, false);
-				return syncDeviceEepromUnlocked(RED, address);
+				const device: any = new InsteonDevice(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
+				await retryPlmOp(`Deleting link 0x${memHex.toUpperCase()} on ${address}`, () => device.clearDatabaseRecord(memBytes, false));
+				const rawLinks = await retryPlmOp(`Reading links from ${address}`, async () => (await device.syncLinks()) ?? []);
+				const links = rawLinks.map((l: any) => ({
+					...l,
+					deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
+				}));
+				const nowIso = new Date().toISOString();
+				const dev = store.upsertDevice(address, {
+					online: true,
+					lastSeen: nowIso,
+					lastSynced: nowIso,
+					links
+				});
+				broadcastEvent('device-updated', dev);
+				return dev;
 			});
 			res.json({ ok: true, device: enrichDevice(updated) });
 		} catch (err: any) {
@@ -1610,23 +1826,27 @@ export function registerManagerRoutes(RED: Red): void {
 				const existingDev = store.getState().devices[address];
 				const caps = getDeviceCapabilities(existingDev?.cat, existingDev?.subcat, existingDev?.description || existingDev?.model);
 
-				const pkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
-				const rawByte = typeof pkt?.cmd2 === 'number' ? pkt.cmd2 : 0;
-				const lvl = Math.round((rawByte / 255) * 100);
-
+				let lvl = 0;
 				let outState: { top: boolean; bottom: boolean } | undefined = undefined;
 				let sensState: boolean | undefined = undefined;
+
 				if (caps.controls.dualOutlet) {
-					try {
-						const outPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
-						const mask = Number(outPkt?.cmd2 ?? 0);
-						outState = { top: (mask & 0x01) !== 0, bottom: (mask & 0x02) !== 0 };
-					} catch {}
-				} else if (caps.controls.sensorInput) {
-					try {
-						const sensPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
-						sensState = Number(sensPkt?.cmd2 ?? 0) > 0;
-					} catch {}
+					// On 2663-222 Dual-Band Outlet, 0x19 0x01 returns the bitmask for both outlets (bit 0 = top, bit 1 = bottom).
+					// Do NOT send 0x19 0x00 first, as its 0xFF duplicate ACK can collide with the 0x19 0x01 response.
+					const outPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+					const mask = Number(outPkt?.cmd2 ?? 0);
+					outState = { top: (mask & 0x01) !== 0, bottom: (mask & 0x02) !== 0 };
+					lvl = (outState.top || outState.bottom) ? 100 : 0;
+				} else {
+					const pkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+					const rawByte = typeof pkt?.cmd2 === 'number' ? pkt.cmd2 : 0;
+					lvl = Math.round((rawByte / 255) * 100);
+					if (caps.controls.sensorInput) {
+						try {
+							const sensPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+							sensState = Number(sensPkt?.cmd2 ?? 0) > 0;
+						} catch {}
+					}
 				}
 
 				const dev = store.upsertDevice(address, {
@@ -1734,18 +1954,27 @@ export function registerManagerRoutes(RED: Red): void {
 						await plm.sendExtendedCommand(addrBytes, outCmd1, outCmd2, ext);
 					}
 					const prevOut = prev?.outletState || { top: (prev?.level ?? 0) > 0, bottom: false };
-					patch.outletState = {
+					const nextOut = {
 						top: outletTarget.outlet === 1 ? outletTarget.on : prevOut.top,
 						bottom: outletTarget.outlet === 2 ? outletTarget.on : prevOut.bottom
 					};
-					if (outletTarget.outlet === 1) patch.level = outletTarget.on ? 100 : 0;
+					patch.outletState = nextOut;
+					patch.level = (nextOut.top || nextOut.bottom) ? 100 : 0;
 					patch.stateUpdatedAt = new Date().toISOString();
 				} else {
 					await plm.sendStandardCommand(addrBytes, cmd1, cmd2);
 					if (newLevel !== undefined) {
 						patch.level = newLevel;
 						patch.stateUpdatedAt = new Date().toISOString();
-					} else if (command === 'brighten' || command === 'dim-step' || command === 'stop-dim') {
+					} else if (command === 'brighten' || command === 'dim-step') {
+						// Insteon 0x15/0x16 steps by 1/32 of full scale (~3.125%) — compute directly without a second status query
+						const curLevel = typeof prev?.level === 'number' ? prev.level : 0;
+						const stepPct = 100 / 32;
+						patch.level = command === 'brighten'
+							? Math.min(100, Math.round(curLevel + stepPct))
+							: Math.max(0, Math.round(curLevel - stepPct));
+						patch.stateUpdatedAt = new Date().toISOString();
+					} else if (command === 'stop-dim') {
 						try {
 							const stPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
 							if (stPkt && typeof stPkt.cmd2 === 'number') {
@@ -2705,18 +2934,26 @@ export function registerManagerRoutes(RED: Red): void {
 	});
 
 /* Helper: delete all active links on a device matching (foreignAddress, group) */
-async function deleteDeviceLinksForGroup(plm: PLM, targetAddress: string, foreignAddress: string, group: number): Promise<void> {
+async function deleteDeviceLinksForGroup(
+	plm: PLM,
+	targetAddress: string,
+	foreignAddress: string,
+	group: number,
+	opts?: { isController?: boolean; data3?: number }
+): Promise<void> {
 	const addrBytes = Utilities.toAddressArray(targetAddress) as Byte[];
-	const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
-	const links: any[] = await device.syncLinks() ?? [];
+	const device: any = new InsteonDevice(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
+	const links: any[] = await retryPlmOp(`Reading links from ${targetAddress}`, async () => (await device.syncLinks()) ?? []);
 	const targetForeign = foreignAddress.toUpperCase();
 	const matches = links.filter(l =>
 		l.Type?.active &&
 		Utilities.toAddressString(l.device).toUpperCase() === targetForeign &&
-		l.group === group
+		l.group === group &&
+		(opts?.isController === undefined || Boolean(l.Type?.control) === opts.isController) &&
+		(opts?.data3 === undefined || (l.data3 || 1) === opts.data3)
 	);
 	for (const m of matches) {
-		await device.clearDatabaseRecord(m.address, false);
+		await retryPlmOp(`Deleting link on ${targetAddress}`, () => device.clearDatabaseRecord(m.address, false));
 	}
 }
 
@@ -3134,7 +3371,9 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 				const plm = getActivePlm();
 				const plmAddr = Utilities.toAddressString(plm.info.id);
 				const prevLinks = (store.getState().plm?.links || []).filter(l => l.group === group);
+				const oldMembers: SceneMember[] = existing?.members || [];
 				const newAddrSet = new Set(newMembers.map(m => m.address.toUpperCase()));
+				const newMemberKeys = new Set(newMembers.map(m => `${m.address.toUpperCase()}:${m.button || 1}`));
 				const touchedSet = new Set<string>();
 
 				for (const oldLink of prevLinks) {
@@ -3142,6 +3381,56 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 					if (!newAddrSet.has(oldAddr)) {
 						await plm.deleteLink(oldAddr, group as Byte, oldLink.type as AllLinkRecordType);
 						try { await deleteDeviceLinksForGroup(plm, oldAddr, plmAddr, group); touchedSet.add(oldAddr); } catch {}
+					}
+				}
+
+				// Clean up stale PLM scene-group Responder links when a member's outlet/button channel changed
+				for (const oldM of oldMembers) {
+					const oldAddr = oldM.address.toUpperCase();
+					const oldBtn = oldM.button || 1;
+					if (newAddrSet.has(oldAddr) && !newMemberKeys.has(`${oldAddr}:${oldBtn}`)) {
+						try {
+							await deleteDeviceLinksForGroup(plm, oldAddr, plmAddr, group, { isController: false, data3: oldBtn });
+							touchedSet.add(oldAddr);
+						} catch {}
+					}
+				}
+
+				// Clean up stale peer-to-peer cross-links when a member is removed or its role/button changed
+				const controllers = newMembers.filter(m => m.role === 'controller' || m.role === 'both');
+				const responders = newMembers.filter(m => m.role === 'responder' || m.role === 'both');
+				const desiredCtrlLinks = new Set<string>();
+				const desiredRespLinks = new Set<string>();
+				for (const c of controllers) {
+					for (const r of responders) {
+						if (c.address.toUpperCase() === r.address.toUpperCase()) continue;
+						const cBtn = c.button || 1;
+						const rBtn = r.button || 1;
+						desiredCtrlLinks.add(`${c.address.toUpperCase()}:${r.address.toUpperCase()}:${cBtn}`);
+						desiredRespLinks.add(`${r.address.toUpperCase()}:${c.address.toUpperCase()}:${cBtn}:${rBtn}`);
+					}
+				}
+				const oldControllers = oldMembers.filter(m => m.role === 'controller' || m.role === 'both');
+				const oldResponders = oldMembers.filter(m => m.role === 'responder' || m.role === 'both');
+				for (const oc of oldControllers) {
+					for (const or of oldResponders) {
+						const ocAddr = oc.address.toUpperCase();
+						const orAddr = or.address.toUpperCase();
+						if (ocAddr === orAddr) continue;
+						const ocBtn = oc.button || 1;
+						const orBtn = or.button || 1;
+						if (!desiredCtrlLinks.has(`${ocAddr}:${orAddr}:${ocBtn}`)) {
+							try {
+								await deleteDeviceLinksForGroup(plm, ocAddr, orAddr, ocBtn, { isController: true });
+								touchedSet.add(ocAddr);
+							} catch {}
+						}
+						if (!desiredRespLinks.has(`${orAddr}:${ocAddr}:${ocBtn}:${orBtn}`)) {
+							try {
+								await deleteDeviceLinksForGroup(plm, orAddr, ocAddr, ocBtn, { isController: false, data3: orBtn });
+								touchedSet.add(orAddr);
+							} catch {}
+						}
 					}
 				}
 
@@ -3164,8 +3453,6 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 					touchedSet.add(addr);
 				}
 
-				const controllers = newMembers.filter(m => m.role === 'controller' || m.role === 'both');
-				const responders = newMembers.filter(m => m.role === 'responder' || m.role === 'both');
 				// Ensure every controller reports physical presses to the PLM (Device Controller -> PLM Responder)
 				for (const ctrl of controllers) {
 					const ctrlAddr = ctrl.address.toUpperCase();

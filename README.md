@@ -19,6 +19,71 @@ npm install @paulwieland/node-red-insteon-manager
 
 Restart Node-RED after installation.
 
+## Getting Started
+
+1. **Connect your Insteon PLM** (2413U USB or 2413S serial) to the host running Node-RED.
+   - On Linux, find the stable device path with `ls -l /dev/serial/by-id/` (preferred over `/dev/ttyUSB0`, which can change across reboots).
+   - Ensure the Node-RED user has serial port permissions (`sudo usermod -aG dialout $USER`, then log out and back in).
+2. **Add and configure the PLM in Node-RED:**
+   - Drag any Insteon node (for example, `insteon-manager-device-command`) onto a flow and double-click it.
+   - Next to **Modem**, click the pencil icon to add a new **Insteon Modem Config** node.
+   - Select or enter your PLM serial port path, save the config node, and click **Deploy**.
+   - Confirm the node status shows connected and synced with your PLM address.
+3. **Open the Insteon Manager UI:**
+   - Navigate to `http://<node-red-host>:1880/insteon-manager`.
+4. **Add devices and scenes:**
+   - Click **Link via Set Button** to put the PLM into linking mode and hold the Set button on each device (device info and EEPROM links sync automatically when you exit linking mode), or click **Add by ID** to link a device by its 6-character Insteon address.
+   - Create or adopt scenes under the **Scenes** tab, then use the Device/Scene Command and Subscribe nodes in your Node-RED flows.
+
+## Docker Setup
+
+To run Node-RED with `@paulwieland/node-red-insteon-manager` in Docker, pass the PLM serial device into the container and mount a persistent `/data` volume.
+
+1. Find your PLM device path on the Docker host:
+
+```bash
+ls -l /dev/serial/by-id/
+```
+
+2. Create a `docker-compose.yml`:
+
+```yaml
+services:
+  node-red:
+    image: nodered/node-red:latest
+    container_name: node-red
+    restart: unless-stopped
+    ports:
+      - "1880:1880"
+    volumes:
+      - node-red-data:/data
+    devices:
+      # Replace with your host path from /dev/serial/by-id/ (or /dev/ttyUSB0)
+      - /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_XXXXXXXX-if00-port0:/dev/ttyUSB0
+    group_add:
+      - dialout
+
+volumes:
+  node-red-data:
+```
+
+> **Note:** On some Linux hosts the `dialout` group GID inside the container differs from the host. If Node-RED logs a permission error opening `/dev/ttyUSB0`, replace `dialout` in `group_add` with the numeric GID from `stat -c '%g' /dev/ttyUSB0` on the host.
+
+3. Start the container:
+
+```bash
+docker compose up -d
+```
+
+4. Install the package either from the Node-RED Palette Manager (`@paulwieland/node-red-insteon-manager`) or via `docker exec`:
+
+```bash
+docker exec -it node-red npm install --prefix /data @paulwieland/node-red-insteon-manager
+docker restart node-red
+```
+
+5. Open `http://<docker-host>:1880`, add an Insteon node, configure the **Insteon Modem Config** with `/dev/ttyUSB0`, click **Deploy**, and open `http://<docker-host>:1880/insteon-manager`.
+
 ## Insteon Manager UI
 
 Once a modem configuration node is deployed, the Insteon Manager UI is served from your Node-RED admin endpoint at:

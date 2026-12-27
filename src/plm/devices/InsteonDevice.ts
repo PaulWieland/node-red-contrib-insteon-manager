@@ -421,6 +421,8 @@ export default class InsteonDevice extends EventEmitter2 {
 
 		const handleDbRecordResponse = (data: Packet.ExtendedMessageRecieved) => {
 			if(settled) return;
+			// Only accept ALDB record responses (cmd1=0x2F, D2=0x01); ignore retransmissions of other extended responses like 0x2E
+			if(data.cmd1 !== 0x2F || !Array.isArray(data.extendedData) || data.extendedData[1] !== 0x01) return;
 			const memKey = `${data.extendedData[2]}-${data.extendedData[3]}`;
 			if(seenAddresses.has(memKey)) return; // Ignore duplicate powerline/RF retransmissions of the same EEPROM slot
 			seenAddresses.add(memKey);

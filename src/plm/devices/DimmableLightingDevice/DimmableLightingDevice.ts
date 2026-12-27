@@ -219,13 +219,29 @@ export default class DimmableLightingDevice extends InsteonDevice {
 	*/
 
 	public extendedConfigRequest = (button: Byte = 0x01) => new Promise<Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved>((resolve, reject) => {
-		// Catch the extended configuration data packet
-		this.once(
-			['p',PacketID.ExtendedMessageReceived.toString(16),0x00.toString(16)],
-			(packet: Packet.ExtendedMessageRecieved) => resolve(packet)
-		);
+		let settled = false;
+		const evt = ['p', PacketID.ExtendedMessageReceived.toString(16), 0x00.toString(16)];
+		const cleanup = () => { clearTimeout(timer); this.removeListener(evt, onPkt); };
+		const onPkt = (packet: Packet.ExtendedMessageRecieved) => {
+			if (settled || packet.cmd1 !== 0x2E) return;
+			settled = true;
+			cleanup();
+			resolve(packet);
+		};
+		const timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(new Error('Timed out waiting for extended config response'));
+		}, 6000);
+		this.on(evt, onPkt);
 
-		this.sendInsteonCommand(0x2E, 0x00,[button,0x00]);
+		this.sendInsteonCommand(0x2E, 0x00, [button, 0x00]).catch(err => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(err);
+		});
 	});
 
 	public async readExtendedConfig(button: Byte = 0x01){
