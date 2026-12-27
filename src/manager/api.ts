@@ -2978,7 +2978,8 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 
 	RED.httpAdmin.post('/insteon-manager/api/scenes', jsonBody, async (req: Request, res: Response) => {
 		const name = (req.body?.name || '').trim();
-		const requestedGroup = req.body?.group ? parseInt(req.body.group, 10) : store.getNextAvailableSceneGroup();
+		const hasExplicitGroup = req.body?.group !== undefined && req.body?.group !== null && req.body?.group !== '';
+		const explicitGroup = hasExplicitGroup ? parseInt(req.body.group, 10) : null;
 		const members: SceneMember[] = Array.isArray(req.body?.members) ? req.body.members : [];
 		const meta: {
 			areaName?: string;
@@ -2999,7 +3000,7 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 		if (req.body?.keypadAddress !== undefined) meta.keypadAddress = String(req.body.keypadAddress).toUpperCase();
 		if (req.body?.keypadButton !== undefined) meta.keypadButton = Number(req.body.keypadButton);
 
-		if (isNaN(requestedGroup) || requestedGroup < 2 || requestedGroup > 254) {
+		if (explicitGroup !== null && (isNaN(explicitGroup) || explicitGroup < 2 || explicitGroup > 254)) {
 			res.status(400).json({ ok: false, error: 'Scene group must be between 2 and 254' });
 			return;
 		}
@@ -3009,9 +3010,19 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 		}
 
 		try {
-			const { scene, touched } = await runPlmJob(`Creating scene ${requestedGroup}...`, async () => {
+			const { scene, touched } = await runPlmJob(`Creating scene "${name || 'New Scene'}"...`, async () => {
 				const plm = getActivePlm();
 				const plmAddr = Utilities.toAddressString(plm.info.id);
+				// Allocate the scene group INSIDE the serialized PLM queue so concurrent scene creations never collide
+				const stNow = store.getState();
+				const isExplicitTaken = explicitGroup !== null && (
+					!!stNow.scenes[String(explicitGroup)] ||
+					(stNow.plm?.links || []).some(l => l.group === explicitGroup)
+				);
+				const targetGroup = (explicitGroup !== null && !isExplicitTaken)
+					? explicitGroup
+					: store.getNextAvailableSceneGroup();
+
 				const touchedSet = new Set<string>();
 				const writtenPlmAddrs: Byte[][] = [];
 
@@ -3026,13 +3037,13 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 
 						await plm.manageAllLinkRecord(
 							addrBytes,
-							requestedGroup as Byte,
+							targetGroup as Byte,
 							AllLinkRecordOperation.ModifyFirstControllerFoundOrAdd,
 							AllLinkRecordType.Controller,
 							[catByte, subcatByte, fwByte]
 						);
 						writtenPlmAddrs.push(addrBytes);
-						await writeDeviceLink(plm, addr, plmAddr, requestedGroup, false, m.onLevel ?? 100, m.rampRate ?? 31, m.button || 1);
+						await writeDeviceLink(plm, addr, plmAddr, targetGroup, false, m.onLevel ?? 100, m.rampRate ?? 31, m.button || 1);
 						touchedSet.add(addr);
 					}
 
@@ -3071,7 +3082,7 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 				} catch (writeErr) {
 					// Roll back partially written PLM links so failed scene creation never leaves orphan "Scene N" entries
 					for (const ab of writtenPlmAddrs) {
-						try { await plm.deleteLink(ab, requestedGroup as Byte, AllLinkRecordType.Controller); } catch {}
+						try { await plm.deleteLink(ab, targetGroup as Byte, AllLinkRecordType.Controller); } catch {}
 					}
 					try {
 						await plm.syncLinks();
@@ -3080,7 +3091,7 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 					throw writeErr;
 				}
 
-				const sc = store.upsertScene(requestedGroup, name || `Scene ${requestedGroup}`, members, meta);
+				const sc = store.upsertScene(targetGroup, name || `Scene ${targetGroup}`, members, meta);
 				await plm.syncLinks();
 				if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
 				return { scene: sc, touched: touchedSet };
@@ -3088,7 +3099,7 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 
 			for (const a of touched) syncDeviceEeprom(RED, a).catch(() => {});
 
-			broadcastEvent('state-updated', { reason: 'scene-created', group: requestedGroup });
+			broadcastEvent('state-updated', { reason: 'scene-created', group: scene.group });
 			res.json({ ok: true, scene });
 		} catch (err: any) {
 			res.status(500).json({ ok: false, error: err?.message || 'Failed to create scene' });
