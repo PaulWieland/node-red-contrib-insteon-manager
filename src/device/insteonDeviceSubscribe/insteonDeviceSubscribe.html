@@ -78,6 +78,8 @@
 							text: `${fullLabel} [${d.address}]`
 						})
 							.attr('data-cat', d.cat || '')
+							.attr('data-subcat', d.subcat || '')
+							.attr('data-desc', d.description || d.model || '')
 							.attr('data-label', d.name || d.address)
 							.appendTo($grp);
 					});
@@ -162,9 +164,21 @@
 			}
 
 			const cat = catRaw ? parseInt(catRaw, 16) : 0;
+			const subcatRaw = $opt.attr('data-subcat') || '';
+			const subcat = subcatRaw ? parseInt(subcatRaw, 16) : -1;
+			const desc = ($opt.attr('data-desc') || '').toLowerCase();
 			switch (cat) {
 				case 0x01: $("#deviceEvents li.dimmer").show(); break;
 				case 0x02: $("#deviceEvents li.onoff").show(); break;
+				case 0x10:
+					if ([0x01, 0x03, 0x04, 0x05, 0x16].includes(subcat) || desc.includes('motion')) {
+						$("#deviceEvents li.motion").show();
+					} else if (subcat === 0x08 || desc.includes('leak')) {
+						$("#deviceEvents li.leak").show();
+					} else {
+						$("#deviceEvents li.contact").show();
+					}
+					break;
 				default: $("#deviceEvents li.onoff").show(); break;
 			}
 		}
@@ -213,18 +227,19 @@
 			<li class="dimmer">      <input type="checkbox" title="Dimmed One Step"     id="node-input-event-dimmed-one-step"      data-event="dim.step.down"       style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dimmed-one-step">Dimmed One Step</label></li>
 
 
-			<li><input type="checkbox" title="Heartbeat"            id="node-input-event-heartbeat"            data-event="0x04" data-cmd2="" class="motion leak"  style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-heartbeat">Heartbeat</label></li>
+			<li class="motion">               <input type="checkbox" title="Motion Detected"      id="node-input-event-motion-detected"      data-event="sensor.motion.detected" style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-motion-detected">Motion Detected</label></li>
+			<li class="motion">               <input type="checkbox" title="Motion Timeout"       id="node-input-event-motion-timeout"       data-event="sensor.motion.timeout"  style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-motion-timeout">Motion Timeout</label></li>
+			<li class="motion">               <input type="checkbox" title="Dusk Detected"        id="node-input-event-dusk-detected"        data-event="sensor.dusk"            style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dusk-detected">Dusk Detected</label></li>
+			<li class="motion">               <input type="checkbox" title="Dawn Detected"        id="node-input-event-dawn-detected"        data-event="sensor.dawn"            style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dawn-detected">Dawn Detected</label></li>
 
-			<li><input type="checkbox" title="Low Battery Detected" id="node-input-event-low-battery-detected" data-event="0x70" data-cmd2="0x02" class="motion leak"  style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-low-battery-detected">Low Battery Detected</label></li>
-			<li><input type="checkbox" title="Low Battery Cleared"  id="node-input-event-low-battery-cleared"  data-event="0x70" data-cmd2="0x03" class="motion leak"  style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-low-battery-cleared">Low Battery Cleared</label></li>
+			<li class="contact">              <input type="checkbox" title="Opened"               id="node-input-event-contact-open"         data-event="sensor.open"            style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-contact-open">Opened</label></li>
+			<li class="contact">              <input type="checkbox" title="Closed"               id="node-input-event-contact-closed"       data-event="sensor.closed"          style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-contact-closed">Closed</label></li>
 
-			<li><input type="checkbox" title="Motion Detected"      id="node-input-event-motion-detected"      data-event="0x11" data-cmd2="" class="motion"       style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-motion-detected">Motion Detected</label></li>
-			<li><input type="checkbox" title="Motion Timeout"       id="node-input-event-motion-timeout"       data-event="0x13" data-cmd2="" class="motion"       style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-motion-timeout">Motion Timeout</label></li>
-			<li><input type="checkbox" title="Dusk Detected"        id="node-input-event-dusk-detected"        data-event="" data-cmd2="" class="motion"       style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dusk-detected">Dusk Detected</label></li>
-			<li><input type="checkbox" title="Dawn Detected"        id="node-input-event-dawn-detected"        data-event="" data-cmd2="" class="motion"       style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dawn-detected">Dawn Detected</label></li>
+			<li class="leak">                 <input type="checkbox" title="Water Detected"       id="node-input-event-water-detected"       data-event="sensor.leak.wet"        style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-water-detected">Water Detected</label></li>
+			<li class="leak">                 <input type="checkbox" title="Dry Detected"         id="node-input-event-dry-detected"         data-event="sensor.leak.dry"        style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dry-detected">Dry Detected</label></li>
 
-			<li><input type="checkbox" title="Water Detected"       id="node-input-event-water-detected"       data-event="0x70" data-cmd2="0x00" class="leak"         style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-water-detected">Water Detected</label></li>
-			<li><input type="checkbox" title="Dry Detected"         id="node-input-event-dry-detected"         data-event="0x70" data-cmd2="0x01" class="leak"         style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-dry-detected">Dry Detected</label></li>
+			<li class="motion contact leak">  <input type="checkbox" title="Low Battery"          id="node-input-event-low-battery-detected" data-event="sensor.battery.low"     style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-low-battery-detected">Low Battery</label></li>
+			<li class="motion contact leak">  <input type="checkbox" title="Heartbeat"            id="node-input-event-heartbeat"            data-event="sensor.heartbeat"       style="width: 20px; margin: 0 2px 1px 2px;"> <label style="width: 200px" for="node-input-event-heartbeat">Heartbeat</label></li>
 		</ul>
 	</div>
 </script>

@@ -6,6 +6,7 @@ import { NodeAPI as Red, NodeDef as NodeProperties } from 'node-red';
 import { MessageSubtype, Packet, PacketID, Utilities } from '../../plm/main';
 import { DeviceSubscribeNode, InsteonDeviceConfigNode } from '../../types/types';
 import { getActiveModemNode, getManagerStore, onActiveModemChange } from '../../manager/api';
+import { getDeviceCapabilities } from '../../plm/capabilities';
 
 interface DeviceSubscribeNodeProps extends NodeProperties {
 	device: string;
@@ -17,9 +18,9 @@ interface DeviceSubscribeNodeProps extends NodeProperties {
 
 interface DecodedInsteonEvent {
 	eventKey: string;
-	category: 'switch' | 'dim';
-	action: 'on' | 'off' | 'step' | 'continuous';
-	modifier: 'fast' | 'instant' | 'up' | 'down' | 'stop' | null;
+	category: 'switch' | 'dim' | 'sensor';
+	action: 'on' | 'off' | 'step' | 'continuous' | 'motion' | 'light' | 'battery' | 'heartbeat' | 'contact' | 'leak';
+	modifier: 'fast' | 'instant' | 'up' | 'down' | 'stop' | 'detected' | 'timeout' | 'dusk' | 'dawn' | 'low' | 'ok' | 'open' | 'closed' | 'wet' | 'dry' | null;
 	source: 'physical' | 'remote';
 	button: number;
 }
@@ -28,7 +29,7 @@ function formatTopic(area: string | undefined, room: string | undefined, name: s
 	return [area, room, name].map(s => (s || '').trim()).filter(Boolean).join('.') || name;
 }
 
-function decodeInsteonEvent(packet: any): DecodedInsteonEvent | null {
+function decodeInsteonEvent(packet: any, devMeta?: any): DecodedInsteonEvent | null {
 	if (!packet || packet.type !== PacketID.StandardMessageReceived) return null;
 	const subtype = packet.Flags?.subtype;
 	const isPhysical = subtype === MessageSubtype.GroupBroadcastMessage || subtype === 2;
@@ -38,6 +39,30 @@ function decodeInsteonEvent(packet: any): DecodedInsteonEvent | null {
 	const button = subtype === MessageSubtype.GroupBroadcastMessage
 		? (Array.isArray(packet.to) && typeof packet.to[2] === 'number' && packet.to[2] > 0 ? packet.to[2] : 1)
 		: (subtype === 2 && typeof packet.cmd2 === 'number' && packet.cmd2 > 0 ? packet.cmd2 : 1);
+
+	const caps = devMeta ? getDeviceCapabilities(devMeta.cat, devMeta.subcat, devMeta.description || devMeta.model) : null;
+	if (caps?.controls?.batteryPowered && isPhysical) {
+		const isLeak = (devMeta?.subcat && parseInt(devMeta.subcat, 16) === 0x08) || /leak/i.test(devMeta?.description || devMeta?.model || '');
+		if (caps.profile === 'motion-sensor') {
+			if (button === 1 && packet.cmd1 === 0x11) return { eventKey: 'sensor.motion.detected', category: 'sensor', action: 'motion',    modifier: 'detected', source, button };
+			if (button === 1 && packet.cmd1 === 0x13) return { eventKey: 'sensor.motion.timeout',  category: 'sensor', action: 'motion',    modifier: 'timeout',  source, button };
+			if (button === 2 && packet.cmd1 === 0x11) return { eventKey: 'sensor.dusk',            category: 'sensor', action: 'light',     modifier: 'dusk',     source, button };
+			if (button === 2 && packet.cmd1 === 0x13) return { eventKey: 'sensor.dawn',            category: 'sensor', action: 'light',     modifier: 'dawn',     source, button };
+			if (button === 3 && packet.cmd1 === 0x11) return { eventKey: 'sensor.battery.low',     category: 'sensor', action: 'battery',   modifier: 'low',      source, button };
+			if (button === 4 && packet.cmd1 === 0x11) return { eventKey: 'sensor.heartbeat',       category: 'sensor', action: 'heartbeat', modifier: 'ok',       source, button };
+			if (button === 4 && packet.cmd1 === 0x13) return { eventKey: 'sensor.battery.low',     category: 'sensor', action: 'battery',   modifier: 'low',      source, button };
+		} else if (isLeak) {
+			if (button === 1 && packet.cmd1 === 0x11) return { eventKey: 'sensor.leak.dry',        category: 'sensor', action: 'leak',      modifier: 'dry',      source, button };
+			if (button === 2 && packet.cmd1 === 0x11) return { eventKey: 'sensor.leak.wet',        category: 'sensor', action: 'leak',      modifier: 'wet',      source, button };
+			if (button === 4 && packet.cmd1 === 0x11) return { eventKey: 'sensor.heartbeat',       category: 'sensor', action: 'heartbeat', modifier: 'dry',      source, button };
+			if (button === 4 && packet.cmd1 === 0x13) return { eventKey: 'sensor.heartbeat',       category: 'sensor', action: 'heartbeat', modifier: 'wet',      source, button };
+		} else {
+			if (button === 1 && packet.cmd1 === 0x11) return { eventKey: 'sensor.open',            category: 'sensor', action: 'contact',   modifier: 'open',     source, button };
+			if (button === 1 && packet.cmd1 === 0x13) return { eventKey: 'sensor.closed',          category: 'sensor', action: 'contact',   modifier: 'closed',   source, button };
+			if (button === 4 && packet.cmd1 === 0x11) return { eventKey: 'sensor.heartbeat',       category: 'sensor', action: 'heartbeat', modifier: 'ok',       source, button };
+			if (button === 4 && packet.cmd1 === 0x13) return { eventKey: 'sensor.battery.low',     category: 'sensor', action: 'battery',   modifier: 'low',      source, button };
+		}
+	}
 
 	switch (packet.cmd1) {
 		case 0x11: return { eventKey: 'switch.on',           category: 'switch', action: 'on',         modifier: null,      source, button };
@@ -119,11 +144,11 @@ export = function(RED: Red){
 					});
 				}
 
-				const decoded = decodeInsteonEvent(packet);
+				const decoded = decodeInsteonEvent(packet, devMeta);
 				if (!decoded) return;
 				if (this.subtype !== '' && this.subtype !== decoded.source) return;
 
-				// If no specific event checkboxes were selected, emit all decoded switch/dim events
+				// If no specific event checkboxes were selected, emit all decoded events
 				const matchesFilter = selected.length === 0 || selected.some((e: any) => e.event === decoded.eventKey);
 				if (!matchesFilter) return;
 
@@ -136,19 +161,39 @@ export = function(RED: Red){
 					lastDedupeMs = nowMs;
 				}
 
-				const level = (packet.cmd1 === 0x13 || packet.cmd1 === 0x14)
-					? 0
-					: (decoded.source === 'remote' && typeof packet.cmd2 === 'number')
-						? Math.round((packet.cmd2 / 255) * 100)
-						: (packet.cmd1 === 0x11 || packet.cmd1 === 0x12)
-							? (typeof devMeta?.extendedConfig?.onLevel === 'number' ? Math.round((devMeta.extendedConfig.onLevel / 255) * 100) : 100)
-							: (typeof devMeta?.level === 'number' ? devMeta.level : undefined);
+				let payload: any;
+				if (decoded.category === 'sensor') {
+					const battV = typeof devMeta?.extendedConfig?.batteryVoltage === 'number'
+						? devMeta.extendedConfig.batteryVoltage
+						: (Array.isArray(devMeta?.extendedConfig?.extendedData) && devMeta.extendedConfig.extendedData[11] > 0
+							? Number((devMeta.extendedConfig.extendedData[11] / 10).toFixed(1))
+							: undefined);
+					const isLow = decoded.eventKey === 'sensor.battery.low' ? true : (typeof devMeta?.batteryLow === 'boolean' ? devMeta.batteryLow : undefined);
+					payload = {
+						event: decoded.eventKey,
+						status: decoded.modifier || decoded.action,
+						...(decoded.action === 'motion' ? { motion: decoded.modifier === 'detected' } : {}),
+						...(decoded.action === 'contact' ? { open: decoded.modifier === 'open' } : {}),
+						...(decoded.action === 'leak' ? { wet: decoded.modifier === 'wet' } : {}),
+						...(decoded.action === 'light' ? { dark: decoded.modifier === 'dusk' } : {}),
+						...(isLow !== undefined ? { batteryLow: isLow } : {}),
+						...(battV !== undefined ? { batteryVoltage: battV } : {})
+					};
+				} else {
+					const level = (packet.cmd1 === 0x13 || packet.cmd1 === 0x14)
+						? 0
+						: (decoded.source === 'remote' && typeof packet.cmd2 === 'number')
+							? Math.round((packet.cmd2 / 255) * 100)
+							: (packet.cmd1 === 0x11 || packet.cmd1 === 0x12)
+								? (typeof devMeta?.extendedConfig?.onLevel === 'number' ? Math.round((devMeta.extendedConfig.onLevel / 255) * 100) : 100)
+								: (typeof devMeta?.level === 'number' ? devMeta.level : undefined);
 
-				const status = decoded.action === 'off' ? 'off' : decoded.action === 'on' ? 'on' : (level && level > 0 ? 'on' : 'off');
-				const payload: any = {
-					status,
-					...(level !== undefined ? { level, On: level > 0, Brightness: level } : { On: status === 'on' })
-				};
+					const status = decoded.action === 'off' ? 'off' : decoded.action === 'on' ? 'on' : (level && level > 0 ? 'on' : 'off');
+					payload = {
+						status,
+						...(level !== undefined ? { level, On: level > 0, Brightness: level } : { On: status === 'on' })
+					};
+				}
 
 				this.send({
 					topic,

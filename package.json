@@ -1,6 +1,6 @@
 {
 	"name": "@paulwieland/node-red-insteon-manager",
-	"version": "0.5.9",
+	"version": "0.5.10",
 	"description": "A library of Node-RED nodes and manager UI for interacting with the Insteon home automation ecosystem",
 	"author": "Paul Wieland",
 	"license": "MIT",

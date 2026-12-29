@@ -863,78 +863,60 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 				deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
 			}));
 
-			// Ensure every non-PLM device has a Group 1 Controller (device) -> Responder (PLM) link
-			// so physical paddle presses, button taps, and sensor trips always report live state to the PLM.
+			// Ensure every non-PLM device has its Controller (device) -> Responder (PLM) reporting links:
+			// - Group 1 for all devices
+			// - Groups 2 (Dusk/Dawn) & 3 (Low Battery) for Motion Sensors
+			// - Groups 2 (Wet) & 4 (Heartbeat) for Leak Sensors
+			// - Group 4 (Heartbeat) for Open/Close & Hidden Door Sensors
+			// - Group 2 (Bottom Outlet) for Dual-Band Outlets
 			if (raw.cat !== 0x03 && plm.info?.id) {
 				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
-				const hasDevG1Ctrl = (links || []).some((l: any) =>
-					l.Type?.active &&
-					Boolean(l.Type?.control) &&
-					String(l.deviceAddress || '').toUpperCase() === plmAddr &&
-					Number(l.group) === 1
-				);
-				const plmLinks = store.getState().plm?.links || [];
-				const hasPlmG1Resp = plmLinks.some((l: any) =>
-					String(l.device || '').toUpperCase() === addr &&
-					Number(l.group) === 1 &&
-					!l.control
-				);
-				if (!hasDevG1Ctrl || !hasPlmG1Resp) {
-					try {
-						if (!hasPlmG1Resp) {
-							await plm.manageAllLinkRecord(
-								addrBytes,
-								0x01 as Byte,
-								AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
-								AllLinkRecordType.Responder,
-								[raw.cat as Byte, raw.subcat as Byte, raw.firmware as Byte]
-							);
-						}
-						if (!hasDevG1Ctrl) {
-							await writeDeviceLink(plm, addr, plmAddr, 1, true, 100, 0, 1);
-						}
-						const refreshed = await retryPlmOp(`Reading links from ${addr}`, async () => (await device?.syncLinks()) ?? []);
-						links = refreshed.map((l: any) => ({
-							...l,
-							deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
-						}));
-						await plm.syncLinks();
-						if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
-					} catch {}
+				const requiredGroups: number[] = [1];
+				if (syncCaps.controls.dualOutlet) {
+					requiredGroups.push(2);
+				} else if (syncCaps.profile === 'motion-sensor') {
+					requiredGroups.push(2, 3);
+				} else if (syncCaps.controls.batteryPowered) {
+					const isLeak = raw.subcat === 0x08 || /leak/i.test(full?.description || full?.name || '');
+					if (isLeak) requiredGroups.push(2, 4);
+					else requiredGroups.push(4);
 				}
-			}
 
-			// Dual-Band On/Off Outlet (2663-222): Group 1 = Top, Group 2 = Bottom.
-			// Ensure Group 2 Controller (outlet) -> Responder (PLM) link exists so manual bottom-outlet presses report to the PLM.
-			if (syncCaps.controls.dualOutlet && plm.info?.id) {
-				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
-				const hasDevG2Ctrl = (links || []).some((l: any) =>
-					l.Type?.active &&
-					Boolean(l.Type?.control) &&
-					String(l.deviceAddress || '').toUpperCase() === plmAddr &&
-					Number(l.group) === 2
-				);
 				const plmLinks = store.getState().plm?.links || [];
-				const hasPlmG2Resp = plmLinks.some((l: any) =>
-					String(l.device || '').toUpperCase() === addr &&
-					Number(l.group) === 2 &&
-					!l.control
-				);
-				if (!hasDevG2Ctrl || !hasPlmG2Resp) {
+				let anyAdded = false;
+				for (const grp of requiredGroups) {
+					const hasDevCtrl = (links || []).some((l: any) =>
+						l.Type?.active &&
+						Boolean(l.Type?.control) &&
+						String(l.deviceAddress || '').toUpperCase() === plmAddr &&
+						Number(l.group) === grp
+					);
+					const hasPlmResp = plmLinks.some((l: any) =>
+						String(l.device || '').toUpperCase() === addr &&
+						Number(l.group) === grp &&
+						!l.control
+					);
+					if (!hasDevCtrl || !hasPlmResp) {
+						try {
+							if (!hasPlmResp) {
+								await plm.manageAllLinkRecord(
+									addrBytes,
+									grp as Byte,
+									AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+									AllLinkRecordType.Responder,
+									[raw.cat as Byte, raw.subcat as Byte, raw.firmware as Byte]
+								);
+							}
+							if (!hasDevCtrl) {
+								await writeDeviceLink(plm, addr, plmAddr, grp, true, 100, 0, grp);
+							}
+							anyAdded = true;
+						} catch {}
+					}
+				}
+				if (anyAdded) {
 					try {
-						if (!hasPlmG2Resp) {
-							await plm.manageAllLinkRecord(
-								addrBytes,
-								0x02 as Byte,
-								AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
-								AllLinkRecordType.Responder,
-								[raw.cat as Byte, raw.subcat as Byte, raw.firmware as Byte]
-							);
-						}
-						if (!hasDevG2Ctrl) {
-							await writeDeviceLink(plm, addr, plmAddr, 2, true, 100, 0, 2);
-						}
-						const refreshed = await device?.syncLinks() ?? [];
+						const refreshed = await retryPlmOp(`Reading links from ${addr}`, async () => (await device?.syncLinks()) ?? []);
 						links = refreshed.map((l: any) => ({
 							...l,
 							deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
