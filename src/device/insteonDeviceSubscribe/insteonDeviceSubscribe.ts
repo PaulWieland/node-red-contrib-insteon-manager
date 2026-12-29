@@ -10,6 +10,7 @@ import { getActiveModemNode, getManagerStore, onActiveModemChange } from '../../
 interface DeviceSubscribeNodeProps extends NodeProperties {
 	device: string;
 	deviceName?: string;
+	topic?: string;
 	selectedEvents: any[];
 	subtype: string;
 }
@@ -24,7 +25,7 @@ interface DecodedInsteonEvent {
 }
 
 function formatTopic(area: string | undefined, room: string | undefined, name: string): string {
-	return [area, room, name].map(s => (s || '').trim()).filter(Boolean).join(' / ') || name;
+	return [area, room, name].map(s => (s || '').trim()).filter(Boolean).join('.') || name;
 }
 
 function decodeInsteonEvent(packet: any): DecodedInsteonEvent | null {
@@ -98,7 +99,8 @@ export = function(RED: Red){
 				const areaObj = (st.areas || []).find((a: any) => a.id === devMeta?.areaId);
 				const areaName = (devMeta?.areaName || devMeta?.floorName || areaObj?.name || '').trim();
 				const room = (devMeta?.room || '').trim();
-				const topic = formatTopic(areaName, room, devName);
+				const customTopic = (props.topic || '').trim();
+				const topic = customTopic || formatTopic(areaName, room, devName);
 
 				// Raw packet subscription
 				if (selected.some((e: any) => e.event === 'p')) {

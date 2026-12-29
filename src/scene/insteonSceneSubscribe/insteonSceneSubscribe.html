@@ -8,6 +8,7 @@
 			scene: { value: '', required: true },
 			sceneName: { value: '' },
 			name: { value: '' },
+			topic: { value: '' },
 			source: { value: '' }
 		},
 		inputs: 0,
@@ -150,6 +151,10 @@
 		<input type="text" id="node-input-name" placeholder="Name">
 	</div>
 	<div class="form-row">
+		<label for="node-input-topic"><i class="fa fa-tasks"></i> Topic</label>
+		<input type="text" id="node-input-topic" placeholder="Default: Area.Room.Scene">
+	</div>
+	<div class="form-row">
 		<label for="node-input-source">Source</label>
 		<select id="node-input-source">
 			<option value="">All Changes (Physical + Remote)</option>
@@ -165,7 +170,7 @@
 	<p>Emit a message whenever an Insteon scene changes state from any physical controller switch/keypad button or programmatic PLM scene command.</p>
 	<h3>Outputs</h3>
 	<ul>
-		<li><code>msg.topic</code>: <code>"on"</code>, <code>"off"</code>, or <code>"dim"</code></li>
+		<li><code>msg.topic</code>: Custom topic if configured, otherwise <code>Area.Room.Scene</code>.</li>
 		<li><code>msg.payload</code>: <code>{ status: "on" | "off", level: 0..100, On: boolean, Brightness: 0..100 }</code></li>
 		<li><code>msg.group</code>, <code>msg.scene</code>, <code>msg.source</code> (<code>"physical"</code> | <code>"remote"</code>), and <code>msg.triggerAddress</code> / <code>msg.triggerButton</code> when physically triggered.</li>
 	</ul>

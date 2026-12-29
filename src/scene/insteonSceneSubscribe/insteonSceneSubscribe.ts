@@ -5,6 +5,7 @@ import { getActiveModemNode, onActiveModemChange, onSceneStateChange, SceneState
 interface SceneSubscribeNodeProps extends NodeProperties {
 	scene: string;
 	sceneName?: string;
+	topic?: string;
 	source?: '' | 'physical' | 'remote';
 }
 
@@ -63,7 +64,8 @@ export = function(RED: Red) {
 
 			const area = (ev.areaName || '').trim();
 			const room = (ev.room || '').trim();
-			const topic = [area, room, ev.sceneName].map(s => (s || '').trim()).filter(Boolean).join(' / ') || ev.sceneName;
+			const customTopic = (props.topic || '').trim();
+			const topic = customTopic || ([area, room, ev.sceneName].map(s => (s || '').trim()).filter(Boolean).join('.') || ev.sceneName);
 
 			this.send({
 				topic,

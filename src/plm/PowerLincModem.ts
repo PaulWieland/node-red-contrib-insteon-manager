@@ -967,11 +967,14 @@ export default class PowerLincModem extends EventEmitter2 {
 			: deviceID;
 		const addrStr = toAddressString(addrBytes);
 		const eventPath = ['p', PacketID.StandardMessageReceived.toString(16), MessageSubtype.BroadcastMessage.toString(16), addrStr];
+		const extEventPath = ['p', PacketID.ExtendedMessageReceived.toString(16), MessageSubtype.DirectMessage.toString(16), addrStr];
 		let settled = false;
+		let ackedIdRequest = false;
 
 		const cleanup = () => {
 			clearTimeout(timer);
 			this.removeListener(eventPath, onBroadcast);
+			this.removeListener(extEventPath, onProductData);
 		};
 
 		const onBroadcast = (data: Packet.StandardMessageRecieved) => {
@@ -986,8 +989,43 @@ export default class PowerLincModem extends EventEmitter2 {
 			});
 		};
 
-		const timer = setTimeout(() => {
+		const onProductData = (data: Packet.ExtendedMessageRecieved) => {
+			if(settled || data.cmd1 !== 0x03 || !Array.isArray(data.extendedData) || data.extendedData.length < 7) return;
+			settled = true;
+			cleanup();
+			resolve({
+				cat: data.extendedData[4],
+				subcat: data.extendedData[5],
+				firmware: data.extendedData[6] ?? 0,
+				hardware: data.extendedData[7] ?? 0
+			});
+		};
+
+		let timer = setTimeout(() => {
 			if(settled) return;
+			if(ackedIdRequest) {
+				// Device ACKed 0x10 0x00 but did not emit a follow-up Broadcast (common on awake battery sensors like 2842-222).
+				// Fall back to Product Data Request (0x03 0x00), which returns cat/subcat/firmware in a direct extended packet.
+				debug(`queryDeviceInfo: ${addrStr} ACKed 0x10 without broadcast — falling back to 0x03 Product Data Request`);
+				this.on(extEventPath, onProductData);
+				timer = setTimeout(() => {
+					if(settled) return;
+					settled = true;
+					cleanup();
+					const err: any = new Error('No device response received within timeout');
+					err.deviceAcked = true;
+					reject(err);
+				}, 4500);
+				this.sendStandardCommand(addrBytes, 0x03, 0x00).catch((err: any) => {
+					if(settled) return;
+					settled = true;
+					cleanup();
+					const out: any = err instanceof Error ? err : new Error(String(err || 'Failed to query product data'));
+					out.deviceAcked = true;
+					reject(out);
+				});
+				return;
+			}
 			settled = true;
 			cleanup();
 			reject(new Error('No device response received within timeout'));
@@ -996,7 +1034,9 @@ export default class PowerLincModem extends EventEmitter2 {
 		this.once(eventPath, onBroadcast);
 
 		debug(`queryDeviceInfo: ${addrStr}`);
-		this.sendStandardCommand(addrBytes, 0x10, 0x00).catch((err: any) => {
+		this.sendStandardCommand(addrBytes, 0x10, 0x00).then(() => {
+			ackedIdRequest = true;
+		}).catch((err: any) => {
 			if(settled) return;
 			settled = true;
 			cleanup();

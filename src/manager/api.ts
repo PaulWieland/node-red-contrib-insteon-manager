@@ -160,6 +160,14 @@ async function stopLinkingSession(
 		linkedDevices: []
 	};
 
+	if (wasActive || options.reason === 'manual') {
+		broadcastEvent('linking-status', {
+			...linkingState,
+			reason: options.reason || 'manual',
+			syncedCount: addressesToSync.length
+		});
+	}
+
 	if (options.sendCancel !== false && activeModemNode?.plm?.connected) {
 		try {
 			await runPlmJob('Exiting PLM linking mode...', async () => {
@@ -170,14 +178,6 @@ async function stopLinkingSession(
 				}
 			});
 		} catch {}
-	}
-
-	if (wasActive || options.reason === 'manual') {
-		broadcastEvent('linking-status', {
-			...linkingState,
-			reason: options.reason || 'manual',
-			syncedCount: addressesToSync.length
-		});
 	}
 
 	if (addressesToSync.length > 0 && activeModemNode?.plm?.connected) {
@@ -288,20 +288,49 @@ export function syncPlmSnapshotToStore(RED: Red, node: InsteonModemConfigNode): 
 	broadcastEvent('state-updated', { reason: 'plm-synced' });
 }
 
+// Cache [cat, subcat, fw] from SetButtonPressed (0x01/0x02) broadcasts so 0x53 linking completions
+// that report 0x00/0x00/0x00 (common for battery sensors linking as Controller) still identify the device.
+const recentDeviceInfoByAddr = new Map<string, { cat: number; subcat: number; firmware: number; seenAt: number }>();
+
 export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 	const p: any = packet;
+
+	/* Capture cat/subcat/firmware from Standard Broadcast SetButtonPressed (0x01/0x02, subtype 4) */
+	if (
+		p &&
+		p.type === PacketID.StandardMessageReceived &&
+		p.Flags?.subtype === 4 &&
+		(p.cmd1 === 0x01 || p.cmd1 === 0x02) &&
+		Array.isArray(p.from) && p.from.length === 3 &&
+		Array.isArray(p.to) && p.to.length === 3 &&
+		(p.to[0] !== 0 || p.to[1] !== 0)
+	) {
+		const bAddr = Utilities.toAddressString(p.from);
+		recentDeviceInfoByAddr.set(bAddr, {
+			cat: p.to[0],
+			subcat: p.to[1],
+			firmware: p.to[2] ?? 0,
+			seenAt: Date.now()
+		});
+	}
 
 	/* Handle manual Set-Button ALL-Linking Completed (0x53) ONLY when manual linking mode is active
 	 * (programmatic Adopt / Add-by-ID handles its own linkDevice + sync flow without racing). */
 	if (linkingState.active && p && p.type === PacketID.AllLinkingCompleted && Array.isArray(p.from) && p.from.length === 3) {
 		const addr = Utilities.toAddressString(p.from);
 		const store = getManagerStore(RED);
-		const full: any = (p.devcat != null && p.subcat != null)
-			? PLM.getFullDeviceInfo(p.devcat, p.subcat, p.firmware ?? 0)
+		const hasPacketInfo = p.devcat != null && p.subcat != null && (p.devcat !== 0 || p.subcat !== 0);
+		const cachedBroadcast = recentDeviceInfoByAddr.get(addr);
+		const effCat = hasPacketInfo ? p.devcat : cachedBroadcast?.cat;
+		const effSubcat = hasPacketInfo ? p.subcat : cachedBroadcast?.subcat;
+		const effFw = hasPacketInfo ? (p.firmware ?? 0) : cachedBroadcast?.firmware;
+
+		const full: any = (effCat != null && effSubcat != null)
+			? PLM.getFullDeviceInfo(effCat, effSubcat, effFw ?? 0)
 			: undefined;
-		const catHex = p.devcat != null ? `0x${p.devcat.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
-		const subcatHex = p.subcat != null ? `0x${p.subcat.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
-		const fwHex = p.firmware != null ? `0x${p.firmware.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
+		const catHex = effCat != null ? `0x${effCat.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
+		const subcatHex = effSubcat != null ? `0x${effSubcat.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
+		const fwHex = effFw != null ? `0x${effFw.toString(16).toUpperCase().padStart(2, '0')}` : undefined;
 
 		const device = store.upsertDevice(addr, {
 			online: true,
@@ -360,9 +389,28 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 			if (p.Flags?.subtype === 5 && p.cmd2 === 0xFF) {
 				patch.unlinked = true;
 			}
-			// Update live state from direct ACKs (cmd2 = exact level 0..255) and physical broadcasts (0x11-0x14)
+			// Populate model/cat/subcat from SetButtonPressed (0x01/0x02) broadcast when a tracked device wakes up
 			const devEntry = store.getState().devices[addr];
-			const devCaps = getDeviceCapabilities(devEntry?.cat, devEntry?.subcat, devEntry?.description || devEntry?.model);
+			let wokeUnsyncedDevice = false;
+			if (
+				p.Flags?.subtype === 4 &&
+				(p.cmd1 === 0x01 || p.cmd1 === 0x02) &&
+				Array.isArray(p.to) && p.to.length === 3 &&
+				(p.to[0] !== 0 || p.to[1] !== 0)
+			) {
+				const fullInfo: any = PLM.getFullDeviceInfo(p.to[0], p.to[1], p.to[2] ?? 0);
+				patch.cat = `0x${p.to[0].toString(16).toUpperCase().padStart(2, '0')}`;
+				patch.subcat = `0x${p.to[1].toString(16).toUpperCase().padStart(2, '0')}`;
+				patch.firmware = `0x${(p.to[2] ?? 0).toString(16).toUpperCase().padStart(2, '0')}`;
+				if (fullInfo) {
+					patch.model = fullInfo.name;
+					patch.description = fullInfo.description;
+					patch.deviceClass = fullInfo.class;
+				}
+				if (!devEntry?.lastSynced) wokeUnsyncedDevice = true;
+			}
+			// Update live state from direct ACKs (cmd2 = exact level 0..255) and physical broadcasts (0x11-0x14)
+			const devCaps = getDeviceCapabilities(patch.cat || devEntry?.cat, patch.subcat || devEntry?.subcat, patch.description || devEntry?.description || devEntry?.model);
 			const nowIso = new Date().toISOString();
 			const isSwitchCmd = p.cmd1 === 0x11 || p.cmd1 === 0x12 || p.cmd1 === 0x13 || p.cmd1 === 0x14;
 			const isOffCmd = p.cmd1 === 0x13 || p.cmd1 === 0x14;
@@ -397,9 +445,12 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 				patch.stateUpdatedAt = nowIso;
 			}
 			// Battery sensor heartbeat (Group 4 broadcast: 0x11 = healthy, 0x13 = low battery)
+			// and Motion Sensor Group 3 Low Battery broadcast (0x11 = low battery)
 			if (p.Flags?.subtype === 6 && Array.isArray(p.to) && p.to[2] === 0x04 && (p.cmd1 === 0x11 || p.cmd1 === 0x13)) {
 				patch.lastHeartbeat = nowIso;
 				patch.batteryLow = (p.cmd1 === 0x13);
+			} else if (p.Flags?.subtype === 6 && Array.isArray(p.to) && p.to[2] === 0x03 && p.cmd1 === 0x11 && devCaps.profile === 'motion-sensor') {
+				patch.batteryLow = true;
 			}
 			const updated = store.upsertDevice(addr, patch);
 			broadcastEvent('device-updated', updated);
@@ -407,6 +458,10 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 			// Auto-flush queued settings writes when a sleeping battery sensor wakes up and transmits
 			if (Array.isArray(devEntry?.pendingWrites) && devEntry.pendingWrites.length > 0 && activeModemNode?.plm?.connected) {
 				flushPendingWritesForDevice(RED, addr).catch(() => {});
+			}
+			// Auto-sync an unsynced device (e.g. battery sensor) right when the user wakes it via its Set button
+			if (wokeUnsyncedDevice && !linkingState.active && activeModemNode?.plm?.connected) {
+				syncDeviceEeprom(RED, addr).catch(() => {});
 			}
 
 			// Propagate physical group broadcasts (subtype 6) / ALL-Link cleanups (subtype 2) to controlled scenes & 3-way peers
@@ -625,6 +680,88 @@ function scheduleManualDimStatusPoll(RED: any, address: string, btnGroup?: numbe
 	manualDimPollTimers.set(addr, timer);
 }
 
+let floorplanProviderRegistered = false;
+
+function ensureFloorplanProvider(RED?: Red): void {
+	const fp = (globalThis as any).__nodeRedFloorplan;
+	if (!fp || typeof fp.registerProvider !== 'function') return;
+	if (floorplanProviderRegistered) return;
+	const store = storeInstance || (RED ? getManagerStore(RED) : null);
+	if (!store) return;
+
+	floorplanProviderRegistered = true;
+	fp.registerProvider({
+		id: 'insteon',
+		name: 'Insteon Manager',
+		inspectorTarget: 'insteon-manager',
+		listEntities: () => {
+			const st = store.getState();
+			const areasById = new Map((st.areas || []).map(a => [a.id, a.name]));
+			return Object.values(st.devices || {}).map(rawDev => {
+				const d = enrichDevice(rawDev);
+				const ctrl = d.capabilities?.controls || {};
+				const kind = d.role === 'remote'
+					? 'remote'
+					: (ctrl.dimmable ? 'dimmer' : (ctrl.onOff ? 'switch' : 'sensor'));
+				return {
+					id: d.address,
+					label: d.name || d.address,
+					areaName: (d.areaName || (d.areaId ? areasById.get(d.areaId) : '') || '').trim() || undefined,
+					room: (d.room || '').trim() || undefined,
+					kind,
+					online: d.online ?? null,
+					unlinked: !!d.unlinked,
+					level: typeof d.level === 'number' ? d.level : null,
+					active: typeof d.level === 'number' && d.level > 0,
+					badge: d.role === 'remote' ? 'R' : undefined,
+					badgeColor: d.role === 'remote' ? 'purple' : undefined,
+					subtitle: d.model || d.description || undefined,
+					inspectorUrl: `/insteon-manager/#/devices?device=${encodeURIComponent(d.address)}`,
+					inspectorTarget: 'insteon-manager'
+				};
+			});
+		},
+		onAction: async (entityId: string, action: { type: string; level?: number }) => {
+			const address = String(entityId || '').toUpperCase();
+			const prev = store.getState().devices[address];
+			if (!prev) return;
+			let cmd1: Byte = 0x11;
+			let cmd2: Byte = 0xFF;
+			let newLevel = 100;
+			if (action.type === 'off') {
+				cmd1 = 0x13; cmd2 = 0x00; newLevel = 0;
+			} else if (action.type === 'on') {
+				cmd1 = 0x11; cmd2 = 0xFF; newLevel = 100;
+			} else if (action.type === 'toggle') {
+				const currentlyOn = typeof prev.level === 'number' && prev.level > 0;
+				cmd1 = currentlyOn ? 0x13 : 0x11;
+				cmd2 = currentlyOn ? 0x00 : 0xFF;
+				newLevel = currentlyOn ? 0 : 100;
+			} else if (action.type === 'level' && typeof action.level === 'number') {
+				const pct = Math.max(0, Math.min(100, Math.round(action.level)));
+				cmd1 = pct === 0 ? 0x13 : 0x11;
+				cmd2 = Math.round((pct / 100) * 255) as Byte;
+				newLevel = pct;
+			} else {
+				return;
+			}
+
+			const updated = await runPlmJob(`Floorplan ${action.type} -> ${address}...`, async () => {
+				const plm = getActivePlm();
+				const addrBytes = Utilities.toAddressArray(address) as Byte[];
+				await plm.sendStandardCommand(addrBytes, cmd1, cmd2);
+				return store.upsertDevice(address, {
+					online: true,
+					level: newLevel,
+					lastSeen: new Date().toISOString(),
+					stateUpdatedAt: new Date().toISOString()
+				});
+			});
+			broadcastEvent('device-updated', updated);
+		}
+	});
+}
+
 function broadcastEvent(event: string, data: any): void {
 	const out = event === 'device-updated' ? enrichDevice(data) : data;
 	const payload = `event: ${event}\ndata: ${JSON.stringify(out)}\n\n`;
@@ -633,6 +770,22 @@ function broadcastEvent(event: string, data: any): void {
 			res.write(payload);
 		} catch {
 			sseClients.delete(res);
+		}
+	}
+	ensureFloorplanProvider();
+	const fp = (globalThis as any).__nodeRedFloorplan;
+	if (fp && floorplanProviderRegistered) {
+		if (event === 'device-updated' && out?.address) {
+			fp.emitState('insteon', out.address, {
+				label: out.name || out.address,
+				online: out.online ?? null,
+				unlinked: !!out.unlinked,
+				level: typeof out.level === 'number' ? out.level : null,
+				active: typeof out.level === 'number' && out.level > 0,
+				room: (out.room || '').trim() || undefined
+			});
+		} else if (event === 'device-deleted') {
+			fp.notifyEntitiesChanged('insteon');
 		}
 	}
 }
@@ -652,13 +805,33 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 		const plm = getActivePlm();
 		const addrBytes = Utilities.toAddressArray(addr) as Byte[];
 
-		const raw: any = await plm.queryDeviceInfo(addrBytes, 5000);
-		const full: any = PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware);
+		const existingDev = store.getState().devices[addr];
+		let raw: { cat: Byte; subcat: Byte; firmware: Byte };
+		let identified = true;
+		try {
+			raw = await plm.queryDeviceInfo(addrBytes, 5000);
+		} catch (infoErr: any) {
+			// Battery sensors (e.g. 2842-222) in flashing-LED mode often ACK 0x10 without sending a follow-up broadcast.
+			// If we already know cat/subcat OR the device ACKed 0x10 (proving it is awake), proceed to config & ALDB sync.
+			const cachedCat = existingDev?.cat ? parseInt(existingDev.cat, 16) : 0;
+			const cachedSubcat = existingDev?.subcat ? parseInt(existingDev.subcat, 16) : 0;
+			const cachedFw = existingDev?.firmware ? parseInt(existingDev.firmware, 16) : 0;
+			if (cachedCat > 0 || cachedSubcat > 0) {
+				raw = { cat: cachedCat as Byte, subcat: cachedSubcat as Byte, firmware: cachedFw as Byte };
+			} else if (infoErr?.deviceAcked) {
+				identified = false;
+				raw = { cat: 0x00 as Byte, subcat: 0x00 as Byte, firmware: 0x00 as Byte };
+			} else {
+				throw infoErr;
+			}
+		}
+		const full: any = identified ? PLM.getFullDeviceInfo(raw.cat, raw.subcat, raw.firmware) : undefined;
 		const catHex = `0x${raw.cat.toString(16).toUpperCase().padStart(2, '0')}`;
 		const subcatHex = `0x${raw.subcat.toString(16).toUpperCase().padStart(2, '0')}`;
 		const fwHex = `0x${raw.firmware.toString(16).toUpperCase().padStart(2, '0')}`;
 
-		const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+		const DeviceClass: any = (await Utilities.getDeviceClass(raw.cat, raw.subcat)) || InsteonDevice;
+		const device: any = new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
 		let config: any = undefined;
 		let extendedConfig: any = undefined;
 		let links: any[] | undefined = undefined;
@@ -689,6 +862,47 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 				...l,
 				deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
 			}));
+
+			// Ensure every non-PLM device has a Group 1 Controller (device) -> Responder (PLM) link
+			// so physical paddle presses, button taps, and sensor trips always report live state to the PLM.
+			if (raw.cat !== 0x03 && plm.info?.id) {
+				const plmAddr = Utilities.toAddressString(plm.info.id).toUpperCase();
+				const hasDevG1Ctrl = (links || []).some((l: any) =>
+					l.Type?.active &&
+					Boolean(l.Type?.control) &&
+					String(l.deviceAddress || '').toUpperCase() === plmAddr &&
+					Number(l.group) === 1
+				);
+				const plmLinks = store.getState().plm?.links || [];
+				const hasPlmG1Resp = plmLinks.some((l: any) =>
+					String(l.device || '').toUpperCase() === addr &&
+					Number(l.group) === 1 &&
+					!l.control
+				);
+				if (!hasDevG1Ctrl || !hasPlmG1Resp) {
+					try {
+						if (!hasPlmG1Resp) {
+							await plm.manageAllLinkRecord(
+								addrBytes,
+								0x01 as Byte,
+								AllLinkRecordOperation.ModifyFirstResponderFoundOrAdd,
+								AllLinkRecordType.Responder,
+								[raw.cat as Byte, raw.subcat as Byte, raw.firmware as Byte]
+							);
+						}
+						if (!hasDevG1Ctrl) {
+							await writeDeviceLink(plm, addr, plmAddr, 1, true, 100, 0, 1);
+						}
+						const refreshed = await retryPlmOp(`Reading links from ${addr}`, async () => (await device?.syncLinks()) ?? []);
+						links = refreshed.map((l: any) => ({
+							...l,
+							deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
+						}));
+						await plm.syncLinks();
+						if (activeModemNode) syncPlmSnapshotToStore(RED, activeModemNode);
+					} catch {}
+				}
+			}
 
 			// Dual-Band On/Off Outlet (2663-222): Group 1 = Top, Group 2 = Bottom.
 			// Ensure Group 2 Controller (outlet) -> Responder (PLM) link exists so manual bottom-outlet presses report to the PLM.
@@ -732,6 +946,10 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 			}
 		} catch {}
 
+		const motionBattRaw = (syncCaps.profile === 'motion-sensor' && typeof extendedConfig?.batteryLevel === 'number' && extendedConfig.batteryLevel > 0)
+			? extendedConfig.batteryLevel
+			: undefined;
+
 		const updated = store.upsertDevice(addr, {
 			online: true,
 			unlinked: false,
@@ -739,6 +957,7 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 			lastSynced: new Date().toISOString(),
 			...(level !== undefined ? { level, stateUpdatedAt: new Date().toISOString() } : {}),
 			...(outletState ? { outletState } : {}),
+			...(motionBattRaw !== undefined ? { batteryLow: motionBattRaw <= 72 } : {}),
 			model: full?.name || 'Unknown Device',
 			description: full?.description || `Cat ${catHex} / Subcat ${subcatHex}`,
 			cat: catHex,
@@ -1192,7 +1411,14 @@ async function flushPendingWritesForDevice(RED: Red, address: string): Promise<v
 			if (queue.length === 0) return;
 			const plm = getActivePlm();
 			const addrBytes = Utilities.toAddressArray(addr) as Byte[];
-			const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+			const cachedCat = dev?.cat ? (parseInt(dev.cat, 16) as Byte) : null;
+			const cachedSubcat = dev?.subcat ? (parseInt(dev.subcat, 16) as Byte) : null;
+			const DeviceClass: any = (cachedCat !== null && cachedSubcat !== null && (cachedCat > 0 || cachedSubcat > 0))
+				? ((await Utilities.getDeviceClass(cachedCat, cachedSubcat)) || InsteonDevice)
+				: null;
+			const device: any = DeviceClass
+				? new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any)
+				: await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 
 			const remaining: typeof queue = [];
 			for (const item of queue) {
@@ -1230,6 +1456,10 @@ export function registerManagerRoutes(RED: Red): void {
 
 	const store = getManagerStore(RED);
 	const jsonBody = express.json({ limit: '15mb' });
+
+	// Register with @paulwieland/node-red-floorplan if installed (now and shortly after boot for load-order independence)
+	ensureFloorplanProvider(RED);
+	setTimeout(() => ensureFloorplanProvider(RED), 1500);
 
 	// Serve full-screen Manager UI
 	RED.httpAdmin.get('/insteon-manager', (_req: Request, res: Response) => {
@@ -1294,7 +1524,9 @@ export function registerManagerRoutes(RED: Red): void {
 	// Start continuous manual Set-Button linking mode (0x64: mode 0x03 = Either, 0x01 = Controller, 0x00 = Responder)
 	// Holds PLM in linking mode across multiple Set-button links until manually exited or 10-minute timeout.
 	RED.httpAdmin.post('/insteon-manager/api/plm/linking/start', jsonBody, async (req: Request, res: Response) => {
-		const mode = req.body?.mode !== undefined ? Number(req.body.mode) : 0x03;
+		// Default to 0x01 (PLM Controller) so 0x53 AllLinkingCompleted always reports real cat/subcat/firmware
+		// and grants i2cs EEPROM read/write permission (same behavior as ISY994i).
+		const mode = req.body?.mode !== undefined ? Number(req.body.mode) : 0x01;
 		const group = req.body?.group !== undefined ? Number(req.body.group) : 0x01;
 		try {
 			const ack = await runPlmJob('Starting PLM linking mode...', async () => {
@@ -1341,8 +1573,19 @@ export function registerManagerRoutes(RED: Red): void {
 	RED.httpAdmin.put('/insteon-manager/api/devices/:address', jsonBody, (req: Request, res: Response) => {
 		const address = req.params.address.toUpperCase();
 		const allowed: any = {};
-		for (const key of ['name', 'areaName', 'room', 'role', 'masterAddress', 'areaId', 'x', 'y', 'notes', 'keypadMode', 'forceOnOff']) {
+		for (const key of ['name', 'areaName', 'room', 'role', 'masterAddress', 'areaId', 'x', 'y', 'notes', 'keypadMode', 'forceOnOff', 'cat', 'subcat', 'firmware']) {
 			if (req.body[key] !== undefined) allowed[key] = req.body[key];
+		}
+		if (allowed.cat && allowed.subcat) {
+			const c = parseInt(String(allowed.cat), 16) as Byte;
+			const s = parseInt(String(allowed.subcat), 16) as Byte;
+			const fw = allowed.firmware ? (parseInt(String(allowed.firmware), 16) as Byte) : (0x00 as Byte);
+			const full: any = PLM.getFullDeviceInfo(c, s, fw);
+			if (full) {
+				allowed.model = full.name;
+				allowed.description = full.description;
+				allowed.deviceClass = full.class;
+			}
 		}
 		// Keep areaName in sync when placed on an area map
 		if (allowed.areaId && !allowed.areaName) {
@@ -1428,7 +1671,15 @@ export function registerManagerRoutes(RED: Red): void {
 			const { removed, updated } = await runPlmJob(`Cleaning duplicate links on ${address}...`, async () => {
 				const plm = getActivePlm();
 				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const cachedDev = store.getState().devices[address];
+				const cachedCat = cachedDev?.cat ? (parseInt(cachedDev.cat, 16) as Byte) : null;
+				const cachedSubcat = cachedDev?.subcat ? (parseInt(cachedDev.subcat, 16) as Byte) : null;
+				const DeviceClass: any = (cachedCat !== null && cachedSubcat !== null && (cachedCat > 0 || cachedSubcat > 0))
+					? ((await Utilities.getDeviceClass(cachedCat, cachedSubcat)) || InsteonDevice)
+					: null;
+				const device: any = DeviceClass
+					? new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any)
+					: await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 				const links: any[] = await device.syncLinks() ?? [];
 
 				const seenKeys = new Set<string>();
@@ -1481,7 +1732,15 @@ export function registerManagerRoutes(RED: Red): void {
 			const updated = await runPlmJob(`Updating link 0x${memHex} on ${address}...`, async () => {
 				const plm = getActivePlm();
 				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const cachedDev = store.getState().devices[address];
+				const cachedCat = cachedDev?.cat ? (parseInt(cachedDev.cat, 16) as Byte) : null;
+				const cachedSubcat = cachedDev?.subcat ? (parseInt(cachedDev.subcat, 16) as Byte) : null;
+				const DeviceClass: any = (cachedCat !== null && cachedSubcat !== null && (cachedCat > 0 || cachedSubcat > 0))
+					? ((await Utilities.getDeviceClass(cachedCat, cachedSubcat)) || InsteonDevice)
+					: null;
+				const device: any = DeviceClass
+					? new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any)
+					: await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 				const links: any[] = await device.syncLinks() ?? [];
 				const rec = links.find(l => Array.isArray(l.address) && l.address[0] === memBytes[0] && l.address[1] === memBytes[1]);
 				if (!rec) throw new Error(`EEPROM record 0x${memHex} not found on ${address}`);
@@ -1520,7 +1779,15 @@ export function registerManagerRoutes(RED: Red): void {
 			const updated = await runPlmJob(`Configuring button ${button} on ${address}...`, async () => {
 				const plm = getActivePlm();
 				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const cachedDev = store.getState().devices[address];
+				const cachedCat = cachedDev?.cat ? (parseInt(cachedDev.cat, 16) as Byte) : null;
+				const cachedSubcat = cachedDev?.subcat ? (parseInt(cachedDev.subcat, 16) as Byte) : null;
+				const DeviceClass: any = (cachedCat !== null && cachedSubcat !== null && (cachedCat > 0 || cachedSubcat > 0))
+					? ((await Utilities.getDeviceClass(cachedCat, cachedSubcat)) || InsteonDevice)
+					: null;
+				const device: any = DeviceClass
+					? new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any)
+					: await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 				if (toggleMode && device.setButtonToggleMode) {
 					await device.setButtonToggleMode(button as Byte, toggleMode);
 				}
@@ -1790,7 +2057,15 @@ export function registerManagerRoutes(RED: Red): void {
 			const updated = await runPlmJob(`Writing settings to ${address}...`, async () => {
 				const plm = getActivePlm();
 				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const cachedDev = store.getState().devices[address];
+				const cachedCat = cachedDev?.cat ? (parseInt(cachedDev.cat, 16) as Byte) : null;
+				const cachedSubcat = cachedDev?.subcat ? (parseInt(cachedDev.subcat, 16) as Byte) : null;
+				const DeviceClass: any = (cachedCat !== null && cachedSubcat !== null && (cachedCat > 0 || cachedSubcat > 0))
+					? ((await Utilities.getDeviceClass(cachedCat, cachedSubcat)) || InsteonDevice)
+					: null;
+				const device: any = DeviceClass
+					? new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any)
+					: await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 
 				await applyDeviceSettingsOnHardware(device, settings);
 
@@ -2011,13 +2286,15 @@ export function registerManagerRoutes(RED: Red): void {
 				const plm = getActivePlm();
 				const addrBytes = Utilities.toAddressArray(rawAddress) as Byte[];
 
-				// 1. Link FIRST if not already linked on Group 1 OR if device previously rejected this PLM (stale one-way link)
+				// 1. Link FIRST if not already linked as PLM Controller on Group 1 OR if device previously rejected this PLM
 				const currentLinks = await plm.syncLinks();
-				const hasGroup1Link = currentLinks.some((l: any) =>
-					Utilities.toAddressString(l.device).toUpperCase() === rawAddress && l.group === 1
+				const hasGroup1ControllerLink = currentLinks.some((l: any) =>
+					Utilities.toAddressString(l.device).toUpperCase() === rawAddress &&
+					l.group === 1 &&
+					Number(l.type) === AllLinkRecordType.Controller
 				);
 				let act = 'imported';
-				if (!hasGroup1Link || existing?.unlinked) {
+				if (!hasGroup1ControllerLink || existing?.unlinked) {
 					await plm.linkDevice(addrBytes);
 					act = 'linked';
 					await new Promise(r => setTimeout(r, 1500));

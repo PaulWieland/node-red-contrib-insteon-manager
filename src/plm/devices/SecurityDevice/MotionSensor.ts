@@ -124,8 +124,14 @@ export default class MotionSensor extends SecurityDevice {
 		return {
 			extendedData: packet.extendedData,
 			LEDBrightness: packet.extendedData[2],
+			ledBrightness: packet.extendedData[2],
 			motionCountdown: packet.extendedData[3],
 			lightSensitivity: packet.extendedData[4],
+			lightLevel: packet.extendedData[10],
+			batteryLevel: packet.extendedData[11],
+			batteryVoltage: typeof packet.extendedData[11] === 'number' && packet.extendedData[11] > 0
+				? Number((packet.extendedData[11] / 10).toFixed(1))
+				: undefined,
 			configBits: configBits,
 			onCommandsOnlyDisabled: configBits[1], // inverted
 			nightOnlyModeDisabled: configBits[2], // inverted

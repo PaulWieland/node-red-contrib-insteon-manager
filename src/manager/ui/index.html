@@ -2032,17 +2032,26 @@
 
         const ctrlScene = hasOnOff ? getPrimaryControlledScene(d.address) : null;
         const scAttr = ctrlScene ? ` data-ctrl-scene="${ctrlScene.group}" data-ctrl-scene-name="${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)}" title="Triggers Scene: ${esc(ctrlScene.scene.name || `Scene ${ctrlScene.group}`)} (Group ${ctrlScene.group})"` : '';
+        const motionBattV = (d.capabilities?.profile === 'motion-sensor')
+          ? (typeof d.extendedConfig?.batteryVoltage === 'number'
+              ? d.extendedConfig.batteryVoltage
+              : (Array.isArray(d.extendedConfig?.extendedData) && d.extendedConfig.extendedData[11] > 0
+                  ? Number((d.extendedConfig.extendedData[11] / 10).toFixed(1))
+                  : null))
+          : null;
         const quickCtrlHtml = hasOnOff
           ? `<div style="display:inline-flex; align-items:center; gap:5px;">
                ${levelBadge}
                <button class="btn btn-sm ${isOn ? 'btn-primary' : ''}" data-cmd="on" data-addr="${esc(d.address)}"${scAttr}>On</button>
                <button class="btn btn-sm ${hasLevel && !isOn ? 'btn-primary' : ''}" data-cmd="off" data-addr="${esc(d.address)}"${scAttr}>Off</button>
              </div>`
-          : (d.batteryLow === true
-              ? '<span class="badge badge-red">Battery Low</span>'
-              : d.lastHeartbeat
-                ? '<span class="badge badge-green">Battery OK</span>'
-                : '<span class="badge badge-gray">Sensor</span>');
+          : (d.batteryLow === true || (motionBattV !== null && motionBattV <= 7.2)
+              ? `<span class="badge badge-red">Battery Low${motionBattV !== null ? ` · ${motionBattV.toFixed(1)}V` : ''}</span>`
+              : motionBattV !== null
+                ? `<span class="badge badge-green">${motionBattV.toFixed(1)}V</span>`
+                : d.lastHeartbeat
+                  ? '<span class="badge badge-green">Battery OK</span>'
+                  : '<span class="badge badge-gray">Sensor</span>');
 
         return `
           <tr>
@@ -2870,12 +2879,16 @@
       `;
     }
     if (allowedExt.has('ledBrightness')) {
-      const ledVal = typeof ext.ledBrightness === 'number' ? Math.max(0, Math.min(127, ext.ledBrightness)) : 64;
-      const ledPct = Math.round((ledVal / 127) * 100);
+      const ledMax = caps.profile === 'motion-sensor' ? 100 : 127;
+      const rawLed = typeof ext.ledBrightness === 'number'
+        ? ext.ledBrightness
+        : (typeof ext.LEDBrightness === 'number' ? ext.LEDBrightness : Math.round(ledMax / 2));
+      const ledVal = Math.max(0, Math.min(ledMax, rawLed));
+      const ledPct = Math.round((ledVal / ledMax) * 100);
       extHtml += `
         <div class="field" style="margin-top:8px;">
           <label>LED Backlight Brightness (<span id="e-ledBrightness-pct">${ledPct}%</span>)</label>
-          <input id="e-ledBrightness" type="range" min="0" max="127" value="${ledVal}">
+          <input id="e-ledBrightness" type="range" min="0" max="${ledMax}" value="${ledVal}">
         </div>
       `;
     }
@@ -3478,6 +3491,23 @@
         <div class="section-title">Organization</div>
         <div style="display:flex; flex-direction:column; gap:10px;">
           <div class="field"><label>Name</label><input id="d-name" type="text" value="${esc(dev.name || '')}" placeholder="e.g. Recessed Lights"></div>
+          ${caps.profile === 'generic' ? `
+          <div class="field">
+            <label>Device Model (manual override)</label>
+            <select id="d-manual-model">
+              <option value="">Unknown — select if battery sensor won't identify...</option>
+              <option value="0x10:0x01">Motion Sensor [2842-222] (Battery)</option>
+              <option value="0x10:0x02">Open/Close Sensor [2843-222] (Battery)</option>
+              <option value="0x10:0x08">Leak Sensor [2852-222] (Battery)</option>
+              <option value="0x10:0x11">Hidden Door Sensor [2845-222] (Battery)</option>
+              <option value="0x01:0x20">SwitchLinc Dimmer [2477D]</option>
+              <option value="0x02:0x2A">SwitchLinc On/Off [2477S]</option>
+              <option value="0x01:0x42">Keypad Dimmer [2334-232]</option>
+              <option value="0x02:0x39">On/Off Outlet [2663-222]</option>
+              <option value="0x07:0x00">I/O Linc [2450]</option>
+            </select>
+          </div>
+          ` : ''}
           <div style="display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:8px;">
             <div class="field">
               <label>Area</label>
@@ -3529,10 +3559,35 @@
           <span>Firmware</span><span style="color:var(--text);">${esc(dev.firmware || '—')}</span>
           <span>Last Seen</span><span style="color:var(--text);">${esc(fmtTime(dev.lastSeen))}</span>
           <span>EEPROM Synced</span><span style="color:var(--text);">${esc(fmtTime(dev.lastSynced))}</span>
-          ${caps.controls?.batteryPowered ? `
+          ${caps.controls?.batteryPowered ? (() => {
+            const battV = caps.profile === 'motion-sensor'
+              ? (typeof dev.extendedConfig?.batteryVoltage === 'number'
+                  ? dev.extendedConfig.batteryVoltage
+                  : (Array.isArray(dev.extendedConfig?.extendedData) && dev.extendedConfig.extendedData[11] > 0
+                      ? Number((dev.extendedConfig.extendedData[11] / 10).toFixed(1))
+                      : null))
+              : null;
+            const ambLight = caps.profile === 'motion-sensor'
+              ? (typeof dev.extendedConfig?.lightLevel === 'number'
+                  ? dev.extendedConfig.lightLevel
+                  : (Array.isArray(dev.extendedConfig?.extendedData) && typeof dev.extendedConfig.extendedData[10] === 'number'
+                      ? dev.extendedConfig.extendedData[10]
+                      : null))
+              : null;
+            const isLow = dev.batteryLow === true || (battV !== null && battV <= 7.2);
+            const battHtml = isLow
+              ? `<span class="badge badge-red">Low${battV !== null ? ` · ${battV.toFixed(1)}V` : ''}</span>`
+              : battV !== null
+                ? `<span class="badge badge-green">${battV.toFixed(1)}V</span>`
+                : dev.lastHeartbeat
+                  ? '<span class="badge badge-green">OK</span>'
+                  : '<span class="badge badge-gray">Unknown</span>';
+            return `
+            <span>Battery</span><span>${battHtml}</span>
+            ${ambLight !== null ? `<span>Ambient Light</span><span style="color:var(--text);">${ambLight} / 255</span>` : ''}
             <span>Last Heartbeat</span><span style="color:var(--text);">${esc(fmtTime(dev.lastHeartbeat))}</span>
-            <span>Battery</span><span>${dev.batteryLow === true ? '<span class="badge badge-red">Low</span>' : dev.lastHeartbeat ? '<span class="badge badge-green">OK</span>' : '<span class="badge badge-gray">Unknown</span>'}</span>
-          ` : ''}
+            `;
+          })() : ''}
         </div>
       </div>
 
@@ -3895,7 +3950,8 @@
     }
     const eLedBright = document.getElementById('e-ledBrightness');
     if (eLedBright) {
-      eLedBright.oninput = () => document.getElementById('e-ledBrightness-pct').textContent = `${Math.round((Number(eLedBright.value) / 127) * 100)}%`;
+      const ledMax = Number(eLedBright.max) || 127;
+      eLedBright.oninput = () => document.getElementById('e-ledBrightness-pct').textContent = `${Math.round((Number(eLedBright.value) / ledMax) * 100)}%`;
     }
     const eMotionCd = document.getElementById('e-motionCountdown');
     if (eMotionCd) {
@@ -3946,8 +4002,14 @@
           changed.onLevel = byteVal;
         }
       }
-      if (eLedBright && Number(eLedBright.value) !== Number(ext.ledBrightness ?? 64)) {
-        changed.ledBrightness = Number(eLedBright.value);
+      if (eLedBright) {
+        const ledMax = Number(eLedBright.max) || 127;
+        const origLed = typeof ext.ledBrightness === 'number'
+          ? ext.ledBrightness
+          : (typeof ext.LEDBrightness === 'number' ? ext.LEDBrightness : Math.round(ledMax / 2));
+        if (Number(eLedBright.value) !== Number(origLed)) {
+          changed.ledBrightness = Number(eLedBright.value);
+        }
       }
       if (eMotionCd && Number(eMotionCd.value) !== Number(ext.motionCountdown ?? 2)) {
         changed.motionCountdown = Number(eMotionCd.value);
@@ -4113,6 +4175,24 @@
       el.addEventListener('input', () => { drawerDirty = true; });
       el.addEventListener('change', () => { drawerDirty = true; });
     });
+
+    const manualModelEl = document.getElementById('d-manual-model');
+    if (manualModelEl) {
+      manualModelEl.onchange = async () => {
+        const val = manualModelEl.value;
+        if (!val) return;
+        const [cat, subcat] = val.split(':');
+        try {
+          await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ cat, subcat })
+          });
+          drawerDirty = false;
+          toast('Updated device model');
+          renderDrawer(true);
+        } catch (err) { toast(`Model update failed: ${err.message}`); }
+      };
+    }
 
     document.getElementById('d-save-meta').onclick = async (e) => {
       await withBusy(e.currentTarget, 'Saving...', `Saving details for ${dev.address}...`, async () => {

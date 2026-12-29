@@ -11,6 +11,7 @@
 			device: { value: '', required: true },
 			deviceName: { value: '' },
 			name: { value: '' },
+			topic: { value: '' },
 			subtype: {value: ''},
 			selectedEvents: { value: null }
 		},
@@ -186,6 +187,10 @@
 		<input type="text" id="node-input-name" placeholder="Name">
 	</div>
 	<div class="form-row">
+		<label for="node-input-topic"><i class="fa fa-tasks"></i> Topic</label>
+		<input type="text" id="node-input-topic" placeholder="Default: Area.Room.Name">
+	</div>
+	<div class="form-row">
 		<label for="node-input-subtype">Message Type</label>
 		<select id="node-input-subtype">
 			<option value="" label="All" />
@@ -230,4 +235,9 @@
 	<p>Subscribe to event changes for an insteon device.</p>
 
 	<p>Use this node to start a flow when a switch is turned on, motion is detected, etc.</p>
+	<h3>Outputs</h3>
+	<ul>
+		<li><code>msg.topic</code>: Custom topic if configured, otherwise <code>Area.Room.Device</code>.</li>
+		<li><code>msg.payload</code>: <code>{ status: "on" | "off", level: 0..100, On: boolean, Brightness: 0..100 }</code></li>
+	</ul>
 </script>
