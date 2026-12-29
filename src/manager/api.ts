@@ -463,6 +463,16 @@ export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 			if (wokeUnsyncedDevice && !linkingState.active && activeModemNode?.plm?.connected) {
 				syncDeviceEeprom(RED, addr).catch(() => {});
 			}
+			// Opportunistic once-per-24h battery voltage / ambient light refresh when a Motion Sensor transmits
+			if (
+				devCaps.profile === 'motion-sensor' &&
+				p.Flags?.subtype === 6 &&
+				Array.isArray(p.to) && (p.to[2] === 0x01 || p.to[2] === 0x02) &&
+				!linkingState.active &&
+				activeModemNode?.plm?.connected
+			) {
+				tryOpportunisticMotionBatteryRead(RED, addr);
+			}
 
 			// Propagate physical group broadcasts (subtype 6) / ALL-Link cleanups (subtype 2) to controlled scenes & 3-way peers
 			const isPhysicalGroup = p.Flags?.subtype === 6 || p.Flags?.subtype === 2;
@@ -762,6 +772,49 @@ function ensureFloorplanProvider(RED?: Red): void {
 	});
 }
 
+const lastMotionBattProbeAt = new Map<string, number>();
+const MOTION_BATT_PROBE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function tryOpportunisticMotionBatteryRead(RED: Red, address: string): void {
+	const addr = address.toUpperCase();
+	const now = Date.now();
+	const prevProbe = lastMotionBattProbeAt.get(addr) || 0;
+	if (now - prevProbe < MOTION_BATT_PROBE_INTERVAL_MS) return;
+
+	const store = getManagerStore(RED);
+	const dev = store.getState().devices[addr];
+	if (!dev) return;
+	const prevReadMs = dev.batteryUpdatedAt ? Date.parse(dev.batteryUpdatedAt) : (dev.lastSynced ? Date.parse(dev.lastSynced) : 0);
+	if (prevReadMs && (now - prevReadMs) < MOTION_BATT_PROBE_INTERVAL_MS) {
+		lastMotionBattProbeAt.set(addr, prevReadMs);
+		return;
+	}
+
+	lastMotionBattProbeAt.set(addr, now);
+	runPlmJob(`Reading battery voltage for ${addr}...`, async () => {
+		if (!activeModemNode?.plm?.connected || linkingState.active) return;
+		const plm = getActivePlm();
+		const addrBytes = Utilities.toAddressArray(addr) as Byte[];
+		const c = dev.cat ? (parseInt(dev.cat, 16) as Byte) : (0x10 as Byte);
+		const s = dev.subcat ? (parseInt(dev.subcat, 16) as Byte) : (0x01 as Byte);
+		const DeviceClass: any = (await Utilities.getDeviceClass(c, s)) || InsteonDevice;
+		const inst: any = new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
+		const ext = await inst.readExtendedConfig();
+		if (ext && typeof ext.batteryLevel === 'number' && ext.batteryLevel > 0) {
+			const nowIso = new Date().toISOString();
+			const updated = store.upsertDevice(addr, {
+				extendedConfig: ext,
+				batteryLow: ext.batteryLevel <= 72,
+				batteryUpdatedAt: nowIso,
+				lastSeen: nowIso
+			});
+			broadcastEvent('device-updated', updated);
+		}
+	}).catch(() => {
+		// Silent best-effort: sensor may already have returned to sleep
+	});
+}
+
 function broadcastEvent(event: string, data: any): void {
 	const out = event === 'device-updated' ? enrichDevice(data) : data;
 	const payload = `event: ${event}\ndata: ${JSON.stringify(out)}\n\n`;
@@ -939,7 +992,7 @@ async function syncDeviceEepromUnlocked(RED: Red, address: string) {
 			lastSynced: new Date().toISOString(),
 			...(level !== undefined ? { level, stateUpdatedAt: new Date().toISOString() } : {}),
 			...(outletState ? { outletState } : {}),
-			...(motionBattRaw !== undefined ? { batteryLow: motionBattRaw <= 72 } : {}),
+			...(motionBattRaw !== undefined ? { batteryLow: motionBattRaw <= 72, batteryUpdatedAt: new Date().toISOString() } : {}),
 			model: full?.name || 'Unknown Device',
 			description: full?.description || `Cat ${catHex} / Subcat ${subcatHex}`,
 			cat: catHex,
@@ -1347,7 +1400,9 @@ function collectLinkedFlowNodes(RED: Red): {
 	return { devices, scenes };
 }
 
-async function applyDeviceSettingsOnHardware(device: any, settings: Record<string, any>): Promise<void> {
+async function applyDeviceSettingsOnHardware(device: any, settings: Record<string, any>, existingExt?: any): Promise<void> {
+	const motionFlagKeys = ['occupancyMode', 'nightOnlyMode', 'onOnlyMode', 'motionLedEnabled'];
+	const hasMotionFlag = motionFlagKeys.some(k => settings[k] !== undefined);
 	for (const [key, val] of Object.entries(settings)) {
 		switch (key) {
 			case 'programLock': if (device.setProgramLock) await device.setProgramLock(!!val); break;
@@ -1378,6 +1433,19 @@ async function applyDeviceSettingsOnHardware(device: any, settings: Record<strin
 			case 'lightSensitivity': if (device.setLightSensitivity) await device.setLightSensitivity(Number(val) as Byte); break;
 		}
 	}
+	if (hasMotionFlag && device.setConfig) {
+		const cur = existingExt || {};
+		const onOnlyMode = settings.onOnlyMode !== undefined ? !!settings.onOnlyMode : !cur.onCommandsOnlyDisabled;
+		const nightOnlyMode = settings.nightOnlyMode !== undefined ? !!settings.nightOnlyMode : !cur.nightOnlyModeDisabled;
+		const motionLedEnabled = settings.motionLedEnabled !== undefined ? !!settings.motionLedEnabled : (cur.LEDEnabled !== undefined ? !!cur.LEDEnabled : true);
+		const occupancyMode = settings.occupancyMode !== undefined ? !!settings.occupancyMode : !!cur.onlyAfterTimeoutDisabled;
+		await device.setConfig({
+			onCommandsOnlyDisabled: !onOnlyMode,
+			nightOnlyModeDisabled: !nightOnlyMode,
+			LEDEnabled: motionLedEnabled,
+			onlyAfterTimeoutDisabled: occupancyMode
+		});
+	}
 }
 
 const flushingPendingDevices = new Set<string>();
@@ -1406,7 +1474,7 @@ async function flushPendingWritesForDevice(RED: Red, address: string): Promise<v
 			for (const item of queue) {
 				try {
 					if (item.kind === 'settings' && item.settings) {
-						await applyDeviceSettingsOnHardware(device, item.settings);
+						await applyDeviceSettingsOnHardware(device, item.settings, dev?.extendedConfig);
 					}
 				} catch {
 					remaining.push(item);
@@ -2049,7 +2117,7 @@ export function registerManagerRoutes(RED: Red): void {
 					? new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any)
 					: await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
 
-				await applyDeviceSettingsOnHardware(device, settings);
+				await applyDeviceSettingsOnHardware(device, settings, existing?.extendedConfig);
 
 				let config: any = undefined;
 				let extendedConfig: any = undefined;

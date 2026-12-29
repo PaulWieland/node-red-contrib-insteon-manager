@@ -41,6 +41,7 @@ export interface ManagedDevice {
 	sensorState?: boolean | null;
 	lastHeartbeat?: string | null;
 	batteryLow?: boolean;
+	batteryUpdatedAt?: string | null;
 	pendingWrites?: Array<{
 		id: string;
 		kind: 'settings';

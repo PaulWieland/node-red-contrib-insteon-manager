@@ -138,9 +138,9 @@ export function getDeviceCapabilities(
 				profile: 'motion-sensor',
 				label: 'Motion Sensor (Battery)',
 				controls: { onOff: false, dimmable: false, batteryPowered: true },
-				operatingFlags: [],
+				operatingFlags: ['occupancyMode', 'nightOnlyMode', 'onOnlyMode', 'motionLedEnabled'],
 				extendedProperties: ['ledBrightness', 'motionCountdown', 'lightSensitivity'],
-				notes: 'Battery-powered: hold Set button until LED blinks before syncing or writing EEPROM.'
+				notes: 'Battery-powered: hold Set button until LED blinks before syncing or writing EEPROM. Jumper 5 must be bridged for software settings.'
 			};
 		}
 		return {
