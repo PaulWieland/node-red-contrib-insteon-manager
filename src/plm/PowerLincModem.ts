@@ -696,6 +696,12 @@ export default class PowerLincModem extends EventEmitter2 {
 
 		let timer: ReturnType<typeof setTimeout>;
 
+		const targetAddr = (task.length >= 5 && task[1] === PacketID.SendInsteonMessage)
+			? toAddressString([task[2] as Byte, task[3] as Byte, task[4] as Byte])
+			: '**';
+		const ackEventPath = ['p', '*', MessageSubtype.ACKofDirectMessage.toString(16), targetAddr];
+		const nakEventPath = ['p', '*', MessageSubtype.NAKofDirectMessage.toString(16), targetAddr];
+
 		const onPacket = (p: Packet.Packet) => {
 
 			// Clearing timeout
@@ -707,9 +713,9 @@ export default class PowerLincModem extends EventEmitter2 {
 			if(isNetworkPacket && p.ack){
 
 				if(p.type == PacketID.SendInsteonMessage){
-					// Waiting for ACK or NAK of direct message
-					this.once(['p',  '*', MessageSubtype.ACKofDirectMessage.toString(16), '**'], onNetworkPacket);
-					this.once(['p',  '*', MessageSubtype.NAKofDirectMessage.toString(16), '**'], onNetworkPacket);
+					// Waiting for ACK or NAK of direct message strictly from the target device
+					this.once(ackEventPath, onNetworkPacket);
+					this.once(nakEventPath, onNetworkPacket);
 				}
 				else if(p.type == PacketID.SendAllLinkCommand){
 					// Waiting for ack of direct message
@@ -741,8 +747,8 @@ export default class PowerLincModem extends EventEmitter2 {
 		const onNetworkPacket = (packet: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved) => {
 			// Clearing timeout & both ACK/NAK listeners
 			clearTimeout(timer);
-			this.removeListener(['p', '*', MessageSubtype.ACKofDirectMessage.toString(16), '**'], onNetworkPacket);
-			this.removeListener(['p', '*', MessageSubtype.NAKofDirectMessage.toString(16), '**'], onNetworkPacket);
+			this.removeListener(ackEventPath, onNetworkPacket);
+			this.removeListener(nakEventPath, onNetworkPacket);
 
 			// Waiting 500 ms for modem to be ready
 			this.requestQueue.pause();
@@ -773,8 +779,8 @@ export default class PowerLincModem extends EventEmitter2 {
 
 			debug(timeoutMsg);
 
-			this.removeListener(['p', '*', MessageSubtype.ACKofDirectMessage.toString(16), '**'], onNetworkPacket);
-			this.removeListener(['p', '*', MessageSubtype.NAKofDirectMessage.toString(16), '**'], onNetworkPacket);
+			this.removeListener(ackEventPath, onNetworkPacket);
+			this.removeListener(nakEventPath, onNetworkPacket);
 
 			callback(Error(timeoutMsg));
 		}
@@ -784,6 +790,7 @@ export default class PowerLincModem extends EventEmitter2 {
 
 		// Attempting to write command to modem
 		try{
+			this.emit('tx', task);
 			const isSuccessful = this.port.write(task);
 
 			if(!isSuccessful){

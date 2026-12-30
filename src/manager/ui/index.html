@@ -499,7 +499,7 @@
     <button data-tab="plm">PLM Links</button>
   </nav>
   <div class="header-actions">
-    <button id="btn-scan-all" class="btn">Scan Online</button>
+    <button id="btn-scan-all" class="btn" title="Query live status and reachability of all wired devices (skips battery sensors)">Query All</button>
     <button id="btn-link-mode" class="btn">Link via Set Button</button>
     <button id="btn-add-device" class="btn btn-primary">+ Add by ID</button>
     <a href="/" class="btn" style="text-decoration:none;">Node-RED</a>
@@ -622,6 +622,7 @@
           <button id="btn-plm-dedupe" class="btn btn-primary" style="display:none;">Clean Duplicate Links</button>
           <button id="btn-backup-export" class="btn">Export Backup (.json)</button>
           <button id="btn-backup-import" class="btn">Restore / Migrate Backup</button>
+          <button id="btn-debug-log" class="btn" title="Download verbose JSONL debug log (API actions, PLM queue, and raw Insteon TX/RX traffic)">Debug Log (.jsonl)</button>
           <span id="plm-dup-note" style="font-size:12px; color:#b45309; font-weight:500;"></span>
         </div>
         <span id="plm-last-sync" style="font-size:12px; color:var(--muted);"></span>
@@ -4341,8 +4342,17 @@
 
   async function scanAllOnline() {
     if (scanning) return;
-    const addresses = Object.keys(state.devices);
-    if (!addresses.length) return;
+    const allDevs = Object.values(state.devices || {});
+    const wiredDevs = allDevs.filter(d =>
+      !d.capabilities?.controls?.batteryPowered &&
+      d.cat !== '0x03' &&
+      !/powerlinc|modem|hub/i.test(d.description || d.model || '')
+    );
+    const skippedCount = allDevs.length - wiredDevs.length;
+    if (!wiredDevs.length) {
+      toast('No wired devices to query');
+      return;
+    }
     scanning = true;
     const banner = document.getElementById('scan-banner');
     const fill = document.getElementById('scan-fill');
@@ -4351,25 +4361,26 @@
     document.getElementById('btn-scan-all').disabled = true;
 
     let onlineCount = 0;
-    for (let i = 0; i < addresses.length; i++) {
-      const addr = addresses[i];
-      text.textContent = `Scanning ${i + 1} / ${addresses.length}: ${addr}...`;
-      fill.style.width = `${Math.round((i / addresses.length) * 100)}%`;
+    for (let i = 0; i < wiredDevs.length; i++) {
+      const dev = wiredDevs[i];
+      text.textContent = `Querying ${i + 1} / ${wiredDevs.length}: ${dev.name || dev.address}...`;
+      fill.style.width = `${Math.round((i / wiredDevs.length) * 100)}%`;
       try {
-        const r = await apiFetch(`${API}/devices/${encodeURIComponent(addr)}/ping`, { method: 'POST' });
-        if (r.online) onlineCount++;
+        const r = await apiFetch(`${API}/devices/${encodeURIComponent(dev.address)}/status`, { method: 'POST' });
+        if (r.ok) onlineCount++;
       } catch {}
     }
 
     fill.style.width = '100%';
-    text.textContent = `Scan complete: ${onlineCount} of ${addresses.length} online`;
+    const skipNote = skippedCount > 0 ? ` (${skippedCount} battery/hub skipped)` : '';
+    text.textContent = `Query All complete: ${onlineCount} of ${wiredDevs.length} wired online${skipNote}`;
     setTimeout(() => {
       if (activeOps === 0 && !scanning) {
         banner.classList.remove('show');
         fill.style.width = '0%';
         text.textContent = 'Ready';
       }
-    }, 2500);
+    }, 3000);
     document.getElementById('btn-scan-all').disabled = false;
     scanning = false;
   }
@@ -4390,7 +4401,7 @@
       await withBusy(e.currentTarget, 'Starting...', 'Putting PLM into Linking Mode...', async () => {
         const res = await apiFetch(`${API}/plm/linking/start`, {
           method: 'POST',
-          body: JSON.stringify({ mode: 0x03, group: 1 })
+          body: JSON.stringify({ mode: 0x01, group: 1 })
         });
         linking = res.linking || { active: true };
         renderHeader();
@@ -4575,6 +4586,9 @@
   let pendingBackup = null;
   document.getElementById('btn-backup-export').onclick = () => {
     window.location.href = `${API}/backup/export`;
+  };
+  document.getElementById('btn-debug-log').onclick = () => {
+    window.location.href = `${API}/debug/log?download=1`;
   };
   document.getElementById('btn-backup-import').onclick = () => {
     pendingBackup = null;

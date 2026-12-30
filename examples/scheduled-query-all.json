@@ -1,0 +1,51 @@
+[
+    {
+        "id": "insteon-ex-query-tab",
+        "type": "tab",
+        "label": "Insteon Scheduled Query All",
+        "disabled": false,
+        "info": "Periodically queries all wired Insteon devices (skipping battery sensors) to sync live states and detect offline devices."
+    },
+    {
+        "id": "insteon-ex-query-inject",
+        "type": "inject",
+        "z": "insteon-ex-query-tab",
+        "name": "Daily 3:00 AM Query All",
+        "props": [
+            { "p": "topic", "vt": "str" }
+        ],
+        "repeat": "",
+        "crontab": "00 03 * * *",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "queryAll",
+        "x": 180,
+        "y": 100,
+        "wires": [["insteon-ex-query-plm"]]
+    },
+    {
+        "id": "insteon-ex-query-plm",
+        "type": "insteon-manager-plm",
+        "z": "insteon-ex-query-tab",
+        "modem": "",
+        "name": "Insteon PLM",
+        "x": 410,
+        "y": 100,
+        "wires": [["insteon-ex-query-debug"]]
+    },
+    {
+        "id": "insteon-ex-query-debug",
+        "type": "debug",
+        "z": "insteon-ex-query-tab",
+        "name": "Query All Summary",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "x": 630,
+        "y": 100,
+        "wires": []
+    }
+]

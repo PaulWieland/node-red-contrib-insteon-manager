@@ -6,6 +6,7 @@ const debug = logger('node-red-contrib-insteon-manager:insteonPowerLincModem');
 import { NodeAPI as Red, NodeDef as NodeProperties, NodeMessage, Node } from 'node-red';
 import { ModemNode, InsteonModemConfigNode } from '../../types/types';
 import PLM, { Packet } from '../../plm/main';
+import { queryAllWiredDevices } from '../../manager/api';
 
 interface insteonPLMProps extends NodeProperties{
 	modem: string;
@@ -47,7 +48,7 @@ export = function(RED: Red){
 
 		// On input pass the message
 		this.on('input', (msg) => {
-			onInput(msg, this).catch((err: any) => {
+			onInput(msg, this, RED).catch((err: any) => {
 				this.error('Unhandled PLM input error', err);
 			});
 		});
@@ -74,7 +75,7 @@ function onPacket(node: ModemNode, packet: Packet.Packet){
 }
 
 /* Node RED Processing */
-async function onInput(msg: any, node: ModemNode){
+async function onInput(msg: any, node: ModemNode, RED: Red){
 	
 	// 
 	// let msgOut = msg;
@@ -101,6 +102,10 @@ async function onInput(msg: any, node: ModemNode){
 			case 'syncInfo': msgOut = await syncInfo(msg, plm); break;
 			case 'syncConfig': msgOut = await syncConfig(msg, plm); break;
 			case 'syncLinks': msgOut = await syncLinks(msg, plm); break;
+			case 'queryAll':
+			case 'query-all':
+				msgOut.payload = await queryAllWiredDevices(RED);
+				break;
 
 			case 'reset': msgOut = await reset(msg, plm); break;
 			case 'sleep': msgOut = await sleep(msg,plm); break;

@@ -5,6 +5,7 @@ import express, { Request, Response } from 'express';
 import { NodeAPI as Red } from 'node-red';
 import PLM, { AllLinkRecordOperation, AllLinkRecordType, Byte, InsteonDevice, Packet, PacketID, Utilities } from '../plm/main';
 import { getDeviceCapabilities } from '../plm/capabilities';
+import { initDebugLog, getDebugLogPath, getRecentDebugLogs, clearDebugLog, logDebug, decodeTxFrame, decodeRxPacket } from './debugLog';
 import { InsteonModemConfigNode } from '../types/types';
 import { InsteonManagerStore, SceneMember } from './store';
 
@@ -82,8 +83,15 @@ export function runPlmJob<T>(label: string, fn: () => Promise<T>): Promise<T> {
 		if (idx !== -1) plmPendingJobs.splice(idx, 1);
 		plmCurrentJob = label;
 		broadcastQueueStatus();
+		const t0 = Date.now();
+		logDebug('queue.start', { label, pending: plmPendingJobs.length });
 		try {
-			return await fn();
+			const result = await fn();
+			logDebug('queue.done', { label, ms: Date.now() - t0 });
+			return result;
+		} catch (err: any) {
+			logDebug('queue.err', { label, ms: Date.now() - t0, error: err?.message || String(err) });
+			throw err;
 		} finally {
 			plmCurrentJob = null;
 			broadcastQueueStatus();
@@ -244,16 +252,36 @@ export function onActiveModemChange(listener: (node: InsteonModemConfigNode | nu
 	};
 }
 
+let attachedTxPlm: PLM | null = null;
+const onPlmTx = (buf: Buffer) => {
+	logDebug('plm.tx', decodeTxFrame(buf));
+};
+
 export function setActiveModemNode(RED: Red, node: InsteonModemConfigNode | null): void {
+	initDebugLog(RED);
+	if (attachedTxPlm && attachedTxPlm !== node?.plm) {
+		attachedTxPlm.removeListener('tx', onPlmTx);
+		attachedTxPlm = null;
+	}
 	activeModemNode = node;
 	const store = getManagerStore(RED);
 	modemLifecycle.emit('changed', node);
 	if (node && node.plm) {
+		if (attachedTxPlm !== node.plm) {
+			node.plm.on('tx', onPlmTx);
+			attachedTxPlm = node.plm;
+		}
+		logDebug('plm.state', {
+			connected: !!node.plm.connected,
+			address: node.plm.info?.id ? Utilities.toAddressString(node.plm.info.id) : node.address,
+			path: node.path
+		});
 		broadcastEvent('plm-status', {
 			connected: !!node.plm.connected,
 			address: node.plm.info?.id ? Utilities.toAddressString(node.plm.info.id) : node.address
 		});
 	} else {
+		logDebug('plm.state', { connected: false });
 		if (linkingState.active) {
 			stopLinkingSession(RED, { sendCancel: false, reason: 'disconnected' }).catch(() => {});
 		}
@@ -294,6 +322,9 @@ const recentDeviceInfoByAddr = new Map<string, { cat: number; subcat: number; fi
 
 export function notifyIncomingPacket(RED: Red, packet: Packet.Packet): void {
 	const p: any = packet;
+	if (p && p.type !== PacketID.AllLinkRecordResponse) {
+		logDebug('plm.rx', decodeRxPacket(p));
+	}
 
 	/* Capture cat/subcat/firmware from Standard Broadcast SetButtonPressed (0x01/0x02, subtype 4) */
 	if (
@@ -813,6 +844,141 @@ function tryOpportunisticMotionBatteryRead(RED: Red, address: string): void {
 	}).catch(() => {
 		// Silent best-effort: sensor may already have returned to sleep
 	});
+}
+
+export interface QueryAllSummary {
+	total: number;
+	online: number;
+	offline: number;
+	skippedBattery: number;
+	skippedHubs: number;
+	offlineDevices: Array<{ address: string; name: string; error: string }>;
+	results: Array<{ address: string; name: string; online: boolean; level?: number; outletState?: { top: boolean; bottom: boolean }; error?: string }>;
+	aborted?: boolean;
+}
+
+export async function querySingleDeviceStatus(RED: Red, rawAddress: string): Promise<{
+	level: number;
+	outletState?: { top: boolean; bottom: boolean };
+	sensorState?: boolean;
+	updated: any;
+}> {
+	const address = rawAddress.toUpperCase();
+	const store = getManagerStore(RED);
+	try {
+		const res = await runPlmJob(`Querying status for ${address}...`, async () => {
+			const plm = getActivePlm();
+			const addrBytes = Utilities.toAddressArray(address) as Byte[];
+			const existingDev = store.getState().devices[address];
+			const caps = getDeviceCapabilities(existingDev?.cat, existingDev?.subcat, existingDev?.description || existingDev?.model);
+
+			let lvl = 0;
+			let outState: { top: boolean; bottom: boolean } | undefined = undefined;
+			let sensState: boolean | undefined = undefined;
+
+			if (caps.controls.dualOutlet) {
+				// On 2663-222 Dual-Band Outlet, 0x19 0x01 returns the bitmask for both outlets (bit 0 = top, bit 1 = bottom).
+				// Do NOT send 0x19 0x00 first, as its 0xFF duplicate ACK can collide with the 0x19 0x01 response.
+				const outPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+				const mask = Number(outPkt?.cmd2 ?? 0);
+				outState = { top: (mask & 0x01) !== 0, bottom: (mask & 0x02) !== 0 };
+				lvl = (outState.top || outState.bottom) ? 100 : 0;
+			} else {
+				const pkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
+				const rawByte = typeof pkt?.cmd2 === 'number' ? pkt.cmd2 : 0;
+				lvl = Math.round((rawByte / 255) * 100);
+				if (caps.controls.sensorInput) {
+					try {
+						const sensPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
+						sensState = Number(sensPkt?.cmd2 ?? 0) > 0;
+					} catch {}
+				}
+			}
+
+			const nowIso = new Date().toISOString();
+			const dev = store.upsertDevice(address, {
+				online: true,
+				unlinked: false,
+				level: lvl,
+				...(outState ? { outletState: outState } : {}),
+				...(sensState !== undefined ? { sensorState: sensState } : {}),
+				stateUpdatedAt: nowIso,
+				lastSeen: nowIso
+			});
+			return { level: lvl, outletState: outState, sensorState: sensState, updated: dev };
+		});
+		broadcastEvent('device-updated', res.updated);
+		return res;
+	} catch (err: any) {
+		const existingDev = store.getState().devices[address];
+		const caps = getDeviceCapabilities(existingDev?.cat, existingDev?.subcat, existingDev?.description || existingDev?.model);
+		const msg = err?.message || 'Status query timed out';
+		const isUnlinked = /not linked to this plm/i.test(msg);
+		// Never mark sleeping battery sensors offline on a status poll timeout
+		if (existingDev && !caps.controls.batteryPowered) {
+			const updated = store.upsertDevice(address, isUnlinked ? { online: true, unlinked: true } : { online: false });
+			broadcastEvent('device-updated', updated);
+		}
+		throw err;
+	}
+}
+
+export async function queryAllWiredDevices(RED: Red): Promise<QueryAllSummary> {
+	const store = getManagerStore(RED);
+	const allDevices = Object.values(store.getState().devices || {});
+	const targets: any[] = [];
+	let skippedBattery = 0;
+	let skippedHubs = 0;
+
+	for (const dev of allDevices) {
+		const caps = getDeviceCapabilities(dev.cat, dev.subcat, dev.description || dev.model);
+		if (caps.controls.batteryPowered) {
+			skippedBattery++;
+			continue;
+		}
+		if (dev.cat === '0x03' || /powerlinc|modem|hub/i.test(dev.description || dev.model || '')) {
+			skippedHubs++;
+			continue;
+		}
+		targets.push(dev);
+	}
+
+	const results: QueryAllSummary['results'] = [];
+	const offlineDevices: QueryAllSummary['offlineDevices'] = [];
+	let online = 0;
+	let offline = 0;
+	let aborted = false;
+
+	for (const dev of targets) {
+		if (linkingState.active || !activeModemNode?.plm?.connected) {
+			aborted = true;
+			break;
+		}
+		const addr = dev.address.toUpperCase();
+		const name = dev.name || addr;
+		try {
+			const r = await querySingleDeviceStatus(RED, addr);
+			online++;
+			results.push({ address: addr, name, online: true, level: r.level, ...(r.outletState ? { outletState: r.outletState } : {}) });
+		} catch (err: any) {
+			offline++;
+			const errMsg = err?.message || 'No response';
+			offlineDevices.push({ address: addr, name, error: errMsg });
+			results.push({ address: addr, name, online: false, error: errMsg });
+		}
+		await new Promise(r => setTimeout(r, 250));
+	}
+
+	return {
+		total: targets.length,
+		online,
+		offline,
+		skippedBattery,
+		skippedHubs,
+		offlineDevices,
+		results,
+		...(aborted ? { aborted: true } : {})
+	};
 }
 
 function broadcastEvent(event: string, data: any): void {
@@ -1506,6 +1672,74 @@ export function registerManagerRoutes(RED: Red): void {
 
 	const store = getManagerStore(RED);
 	const jsonBody = express.json({ limit: '15mb' });
+	initDebugLog(RED);
+
+	// Verbose API action logger (logs user intent, parameters, status code, duration, and errors)
+	let apiReqSeq = 0;
+	RED.httpAdmin.use('/insteon-manager/api', jsonBody, (req: Request, res: Response, next: any) => {
+		const isAction = req.method !== 'GET' || req.path.includes('/backup/export') || req.path.includes('/scenes/discover');
+		if (!isAction || req.path.startsWith('/debug/log')) {
+			next();
+			return;
+		}
+		const reqId = ++apiReqSeq;
+		const t0 = Date.now();
+		let safeBody: any = undefined;
+		if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+			try {
+				const raw = JSON.stringify(req.body);
+				safeBody = raw.length > 2000 ? `${raw.slice(0, 2000)}...(${raw.length}b)` : req.body;
+			} catch {}
+		}
+		logDebug('api.req', { reqId, method: req.method, path: req.path, ...(safeBody !== undefined ? { body: safeBody } : {}) });
+
+		let respErr: string | undefined;
+		const origJson = res.json.bind(res);
+		(res as any).json = (body: any) => {
+			if (body && typeof body === 'object' && body.ok === false && body.error) {
+				respErr = String(body.error);
+			}
+			return origJson(body);
+		};
+		res.on('finish', () => {
+			logDebug('api.res', {
+				reqId,
+				method: req.method,
+				path: req.path,
+				status: res.statusCode,
+				ms: Date.now() - t0,
+				...(respErr ? { error: respErr } : {})
+			});
+		});
+		next();
+	});
+
+	// Debug log inspection, download, and reset endpoints
+	RED.httpAdmin.get('/insteon-manager/api/debug/log', (req: Request, res: Response) => {
+		const fp = getDebugLogPath(RED);
+		if (req.query.download === '1' || req.query.download === 'true') {
+			if (fs.existsSync(fp)) {
+				res.setHeader('Content-Type', 'application/x-ndjson');
+				res.setHeader('Content-Disposition', `attachment; filename="insteon-manager-debug-${new Date().toISOString().slice(0, 10)}.jsonl"`);
+				res.sendFile(fp);
+			} else {
+				res.setHeader('Content-Type', 'application/x-ndjson');
+				res.send('');
+			}
+			return;
+		}
+		const limit = Number(req.query.limit) || 200;
+		const entries = getRecentDebugLogs(limit);
+		let sizeBytes = 0;
+		try { if (fs.existsSync(fp)) sizeBytes = fs.statSync(fp).size; } catch {}
+		res.json({ ok: true, path: fp, sizeBytes, count: entries.length, entries });
+	});
+
+	RED.httpAdmin.delete('/insteon-manager/api/debug/log', (_req: Request, res: Response) => {
+		clearDebugLog(RED);
+		logDebug('debug.cleared', {});
+		res.json({ ok: true });
+	});
 
 	// Register with @paulwieland/node-red-floorplan if installed (now and shortly after boot for load-order independence)
 	ensureFloorplanProvider(RED);
@@ -1620,8 +1854,9 @@ export function registerManagerRoutes(RED: Red): void {
 	});
 
 	// Update device metadata / area placement (instant save, zero powerline traffic)
-	RED.httpAdmin.put('/insteon-manager/api/devices/:address', jsonBody, (req: Request, res: Response) => {
+	RED.httpAdmin.put('/insteon-manager/api/devices/:address', jsonBody, async (req: Request, res: Response) => {
 		const address = req.params.address.toUpperCase();
+		const prevDev = store.getState().devices[address];
 		const allowed: any = {};
 		for (const key of ['name', 'areaName', 'room', 'role', 'masterAddress', 'areaId', 'x', 'y', 'notes', 'keypadMode', 'forceOnOff', 'cat', 'subcat', 'firmware']) {
 			if (req.body[key] !== undefined) allowed[key] = req.body[key];
@@ -1642,7 +1877,46 @@ export function registerManagerRoutes(RED: Red): void {
 			const area = store.getState().areas.find(a => a.id === allowed.areaId);
 			if (area) allowed.areaName = area.name;
 		}
-		const updated = store.upsertDevice(address, allowed);
+		let updated = store.upsertDevice(address, allowed);
+
+		// When "Treat as On/Off only" is enabled on a dimmer, also write fastest ramp rate (0x1F = 0.1s),
+		// 100% local on-level (0xFF), and disable Resume Dim in EEPROM so physical paddle taps never dim the load.
+		const caps = getDeviceCapabilities(updated.cat, updated.subcat, updated.description || updated.model);
+		const needsOnOffEeprom = allowed.forceOnOff === true && caps.controls.dimmable && activeModemNode?.plm?.connected && (
+			!prevDev?.forceOnOff ||
+			updated.extendedConfig?.rampRate !== 31 ||
+			updated.extendedConfig?.onLevel !== 255 ||
+			!!updated.config?.resumeDim
+		);
+		if (needsOnOffEeprom) {
+			try {
+				updated = await runPlmJob(`Configuring On/Off-only EEPROM on ${address}...`, async () => {
+					const plm = getActivePlm();
+					const addrBytes = Utilities.toAddressArray(address) as Byte[];
+					const c = updated.cat ? (parseInt(updated.cat, 16) as Byte) : (0x01 as Byte);
+					const s = updated.subcat ? (parseInt(updated.subcat, 16) as Byte) : (0x20 as Byte);
+					const DeviceClass: any = (await Utilities.getDeviceClass(c, s)) || InsteonDevice;
+					const device: any = new DeviceClass(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
+					const toWrite: Record<string, any> = { rampRate: 31, onLevel: 255 };
+					if (caps.operatingFlags.includes('resumeDim')) toWrite.resumeDim = false;
+					await applyDeviceSettingsOnHardware(device, toWrite, updated.extendedConfig);
+					let config: any = undefined;
+					let extendedConfig: any = undefined;
+					try { config = await device?.readConfig(); } catch {}
+					try { extendedConfig = await device?.readExtendedConfig(); } catch {}
+					return store.upsertDevice(address, {
+						online: true,
+						lastSeen: new Date().toISOString(),
+						lastSynced: new Date().toISOString(),
+						...(config ? { config } : {}),
+						...(extendedConfig ? { extendedConfig } : {})
+					});
+				});
+			} catch (err: any) {
+				logDebug('warn', { ctx: 'forceOnOff-eeprom', address, error: err?.message || String(err) });
+			}
+		}
+
 		broadcastEvent('device-updated', updated);
 		res.json(updated);
 	});
@@ -1685,8 +1959,8 @@ export function registerManagerRoutes(RED: Red): void {
 				const curState = store.getState();
 				const plmLinkedAddrs = new Set((curState.plm?.links || []).map(l => l.device.toUpperCase()));
 				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const device: any = await plm.getDeviceInstance(addrBytes, { debug: false, syncInfo: false, syncLinks: false } as any);
-				const links: any[] = await device.syncLinks() ?? [];
+				const device: any = new InsteonDevice(addrBytes, plm, { debug: false, syncInfo: false, syncLinks: false } as any);
+				const links: any[] = await retryPlmOp(`Reading links from ${address}`, async () => (await device.syncLinks()) ?? []);
 
 				const seenSlots = new Set<string>();
 				const toClear: any[] = [];
@@ -1702,10 +1976,22 @@ export function registerManagerRoutes(RED: Red): void {
 				}
 
 				for (const rec of toClear) {
-					await device.clearDatabaseRecord(rec.address, false);
+					await retryPlmOp(`Clearing unmanaged link on ${address}`, () => device.clearDatabaseRecord(rec.address, false));
 				}
 
-				const dev = await syncDeviceEepromUnlocked(RED, address);
+				const rawLinks = await retryPlmOp(`Re-reading links from ${address}`, async () => (await device.syncLinks()) ?? []);
+				const refreshedLinks = rawLinks.map((l: any) => ({
+					...l,
+					deviceAddress: Array.isArray(l.device) ? Utilities.toAddressString(l.device) : l.device
+				}));
+				const nowIso = new Date().toISOString();
+				const dev = store.upsertDevice(address, {
+					online: true,
+					lastSeen: nowIso,
+					lastSynced: nowIso,
+					links: refreshedLinks
+				});
+				broadcastEvent('device-updated', dev);
 				return { cleared: toClear.length, updated: dev };
 			});
 			res.json({ ok: true, cleared, device: enrichDevice(updated) });
@@ -2141,50 +2427,21 @@ export function registerManagerRoutes(RED: Red): void {
 		}
 	});
 
+	// Query all wired devices (skips battery sensors & external PLMs/hubs)
+	RED.httpAdmin.post('/insteon-manager/api/devices/query-all', async (_req: Request, res: Response) => {
+		try {
+			const summary = await queryAllWiredDevices(RED);
+			res.json({ ok: true, ...summary });
+		} catch (err: any) {
+			res.status(500).json({ ok: false, error: err?.message || 'Query All failed' });
+		}
+	});
+
 	// Query actual live hardware state via Status Request (0x19 0x00, plus 0x19 0x01 for Dual-Outlet & I/O Linc)
 	RED.httpAdmin.post('/insteon-manager/api/devices/:address/status', async (req: Request, res: Response) => {
 		const address = req.params.address.toUpperCase();
 		try {
-			const { level, outletState, sensorState, updated } = await runPlmJob(`Querying status for ${address}...`, async () => {
-				const plm = getActivePlm();
-				const addrBytes = Utilities.toAddressArray(address) as Byte[];
-				const existingDev = store.getState().devices[address];
-				const caps = getDeviceCapabilities(existingDev?.cat, existingDev?.subcat, existingDev?.description || existingDev?.model);
-
-				let lvl = 0;
-				let outState: { top: boolean; bottom: boolean } | undefined = undefined;
-				let sensState: boolean | undefined = undefined;
-
-				if (caps.controls.dualOutlet) {
-					// On 2663-222 Dual-Band Outlet, 0x19 0x01 returns the bitmask for both outlets (bit 0 = top, bit 1 = bottom).
-					// Do NOT send 0x19 0x00 first, as its 0xFF duplicate ACK can collide with the 0x19 0x01 response.
-					const outPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
-					const mask = Number(outPkt?.cmd2 ?? 0);
-					outState = { top: (mask & 0x01) !== 0, bottom: (mask & 0x02) !== 0 };
-					lvl = (outState.top || outState.bottom) ? 100 : 0;
-				} else {
-					const pkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x00);
-					const rawByte = typeof pkt?.cmd2 === 'number' ? pkt.cmd2 : 0;
-					lvl = Math.round((rawByte / 255) * 100);
-					if (caps.controls.sensorInput) {
-						try {
-							const sensPkt: any = await InsteonDevice.statusRequest(plm, addrBytes, 0x01);
-							sensState = Number(sensPkt?.cmd2 ?? 0) > 0;
-						} catch {}
-					}
-				}
-
-				const dev = store.upsertDevice(address, {
-					online: true,
-					level: lvl,
-					...(outState ? { outletState: outState } : {}),
-					...(sensState !== undefined ? { sensorState: sensState } : {}),
-					stateUpdatedAt: new Date().toISOString(),
-					lastSeen: new Date().toISOString()
-				});
-				return { level: lvl, outletState: outState, sensorState: sensState, updated: dev };
-			});
-			broadcastEvent('device-updated', updated);
+			const { level, outletState, sensorState, updated } = await querySingleDeviceStatus(RED, address);
 			res.json({ ok: true, level, on: level > 0, outletState, sensorState, device: enrichDevice(updated) });
 		} catch (err: any) {
 			res.status(500).json({ ok: false, error: err?.message || 'Status query timed out' });
@@ -2314,7 +2571,15 @@ export function registerManagerRoutes(RED: Red): void {
 			broadcastEvent('device-updated', updated);
 			res.json({ ok: true, command, level: updated.level, on: (updated.level ?? 0) > 0, device: enrichDevice(updated) });
 		} catch (err: any) {
-			res.status(500).json({ ok: false, error: err?.message || 'Command failed' });
+			const msg = err?.message || 'Command failed';
+			const existingDev = store.getState().devices[address];
+			const caps = getDeviceCapabilities(existingDev?.cat, existingDev?.subcat, existingDev?.description || existingDev?.model);
+			if (existingDev && !caps.controls.batteryPowered && /timeout|timed out|not linked/i.test(msg)) {
+				const isUnlinked = /not linked to this plm/i.test(msg);
+				const updated = store.upsertDevice(address, isUnlinked ? { online: true, unlinked: true } : { online: false });
+				broadcastEvent('device-updated', updated);
+			}
+			res.status(500).json({ ok: false, error: msg });
 		}
 	});
 
@@ -3607,7 +3872,9 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 							[catByte, subcatByte, fwByte]
 						);
 						writtenPlmAddrs.push(addrBytes);
-						await writeDeviceLink(plm, addr, plmAddr, targetGroup, false, m.onLevel ?? 100, m.rampRate ?? 31, m.button || 1);
+						const effOnLevel = devMeta?.forceOnOff ? ((m.onLevel ?? 100) > 0 ? 100 : 0) : (m.onLevel ?? 100);
+						const effRamp = devMeta?.forceOnOff ? 31 : (m.rampRate ?? 31);
+						await writeDeviceLink(plm, addr, plmAddr, targetGroup, false, effOnLevel, effRamp, m.button || 1);
 						touchedSet.add(addr);
 					}
 
@@ -3637,8 +3904,11 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 							if (ctrl.address.toUpperCase() === resp.address.toUpperCase()) continue;
 							const ctrlBtn = ctrl.button || 1;
 							const respBtn = resp.button || 1;
+							const respMeta = store.getState().devices[resp.address.toUpperCase()];
+							const effRespOn = respMeta?.forceOnOff ? ((resp.onLevel ?? 100) > 0 ? 100 : 0) : (resp.onLevel ?? 100);
+							const effRespRamp = respMeta?.forceOnOff ? 31 : (resp.rampRate ?? 31);
 							await writeDeviceLink(plm, ctrl.address.toUpperCase(), resp.address.toUpperCase(), ctrlBtn, true, 100, 31, ctrlBtn);
-							await writeDeviceLink(plm, resp.address.toUpperCase(), ctrl.address.toUpperCase(), ctrlBtn, false, resp.onLevel ?? 100, resp.rampRate ?? 31, respBtn);
+							await writeDeviceLink(plm, resp.address.toUpperCase(), ctrl.address.toUpperCase(), ctrlBtn, false, effRespOn, effRespRamp, respBtn);
 							touchedSet.add(ctrl.address.toUpperCase());
 							touchedSet.add(resp.address.toUpperCase());
 						}
@@ -3776,7 +4046,9 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 						AllLinkRecordType.Controller,
 						[catByte, subcatByte, fwByte]
 					);
-					await writeDeviceLink(plm, addr, plmAddr, group, false, m.onLevel ?? 100, m.rampRate ?? 31, m.button || 1);
+					const effOnLevel = devMeta?.forceOnOff ? ((m.onLevel ?? 100) > 0 ? 100 : 0) : (m.onLevel ?? 100);
+					const effRamp = devMeta?.forceOnOff ? 31 : (m.rampRate ?? 31);
+					await writeDeviceLink(plm, addr, plmAddr, group, false, effOnLevel, effRamp, m.button || 1);
 					touchedSet.add(addr);
 				}
 
@@ -3804,8 +4076,11 @@ function discoverAdoptableScenes(store: InsteonManagerStore) {
 						if (ctrl.address.toUpperCase() === resp.address.toUpperCase()) continue;
 						const ctrlBtn = ctrl.button || 1;
 						const respBtn = resp.button || 1;
+						const respMeta = store.getState().devices[resp.address.toUpperCase()];
+						const effRespOn = respMeta?.forceOnOff ? ((resp.onLevel ?? 100) > 0 ? 100 : 0) : (resp.onLevel ?? 100);
+						const effRespRamp = respMeta?.forceOnOff ? 31 : (resp.rampRate ?? 31);
 						await writeDeviceLink(plm, ctrl.address.toUpperCase(), resp.address.toUpperCase(), ctrlBtn, true, 100, 31, ctrlBtn);
-						await writeDeviceLink(plm, resp.address.toUpperCase(), ctrl.address.toUpperCase(), ctrlBtn, false, resp.onLevel ?? 100, resp.rampRate ?? 31, respBtn);
+						await writeDeviceLink(plm, resp.address.toUpperCase(), ctrl.address.toUpperCase(), ctrlBtn, false, effRespOn, effRespRamp, respBtn);
 						touchedSet.add(ctrl.address.toUpperCase());
 						touchedSet.add(resp.address.toUpperCase());
 					}

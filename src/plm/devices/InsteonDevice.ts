@@ -161,46 +161,16 @@ export default class InsteonDevice extends EventEmitter2 {
 
 	//#region Insteon Send Methods
 
-	public sendInsteonCommand(cmd1: Byte, cmd2: Byte, extendedData?: Byte[], flags?: Byte): Promise<Packet.StandardMessageRecieved> {
-		return new Promise<Packet.StandardMessageRecieved>((resolve, reject) => {
-			let settled = false;
-			const eventPath = ['p', '*', MessageSubtype.ACKofDirectMessage.toString(16), '**'];
-			const cleanup = () => {
-				clearTimeout(timer);
-				this.removeListener(eventPath, onAck);
-			};
-			const onAck = (packet: Packet.StandardMessageRecieved | Packet.ExtendedMessageRecieved) => {
-				if(settled) return;
-				settled = true;
-				cleanup();
-				packet.Flags.subtype === MessageSubtype.ACKofDirectMessage ? resolve(packet as Packet.StandardMessageRecieved) : reject(packet);
-			};
-			const timer = setTimeout(() => {
-				if(settled) return;
-				settled = true;
-				cleanup();
-				reject(new Error('No device ACK received within timeout'));
-			}, 10000);
-
-			this.once(eventPath, onAck);
-
-			const sendPromise = !!extendedData
-				? this.modem.sendExtendedCommand(this.address, cmd1, cmd2, extendedData, flags)
-				: this.modem.sendStandardCommand(this.address, cmd1, cmd2, flags);
-
-			sendPromise.then(sent => {
-				if(!sent && !settled){
-					settled = true;
-					cleanup();
-					reject(new Error('Modem rejected command'));
-				}
-			}).catch(err => {
-				if(settled) return;
-				settled = true;
-				cleanup();
-				reject(err instanceof Error ? err : new Error(String(err || 'Command failed')));
-			});
-		});
+	public async sendInsteonCommand(cmd1: Byte, cmd2: Byte, extendedData?: Byte[], flags?: Byte): Promise<Packet.StandardMessageRecieved> {
+		// Delegate directly to modem.sendExtendedCommand / sendStandardCommand, which already
+		// serializes on requestQueue, waits for the PLM echo, and awaits the ACK strictly from this.address.
+		const ack = !!extendedData
+			? await this.modem.sendExtendedCommand(this.address, cmd1, cmd2, extendedData, flags)
+			: await this.modem.sendStandardCommand(this.address, cmd1, cmd2, flags);
+		if (!ack) {
+			throw new Error('Modem rejected command');
+		}
+		return ack as Packet.StandardMessageRecieved;
 	}
 
 	//#endregion
